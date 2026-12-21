@@ -17,7 +17,8 @@ const LAST_SQUARE = BOARD_SIZE * BOARD_SIZE; // 100
 const BOARDS = {
   classic: {
     id: 'classic',
-    name: 'Classic',
+    name: 'Jungle',
+    tagline: 'Long climbs, one monster snake',
     ladders: [
       { from: 1, to: 38 },
       { from: 4, to: 14 },
@@ -42,7 +43,8 @@ const BOARDS = {
   },
   crossfire: {
     id: 'crossfire',
-    name: 'Crossfire',
+    name: 'Temple',
+    tagline: 'Short hops, steady pace',
     ladders: [
       { from: 3, to: 20 },
       { from: 8, to: 33 },
@@ -67,7 +69,8 @@ const BOARDS = {
   },
   switchback: {
     id: 'switchback',
-    name: 'Switchback',
+    name: 'Volcano',
+    tagline: 'Fangs right before the finish',
     ladders: [
       { from: 2, to: 15 },
       { from: 10, to: 29 },
@@ -135,7 +138,7 @@ function isValidBoardId(id) {
 }
 
 function getBoardList() {
-  return Object.values(BOARDS).map((b) => ({ id: b.id, name: b.name }));
+  return Object.values(BOARDS).map((b) => ({ id: b.id, name: b.name, tagline: b.tagline, ladders: b.ladders, snakes: b.snakes }));
 }
 
 function getBoardId() {

@@ -79,6 +79,8 @@ export const Icon = {
 
   speaker: svg(`<path d="M4 9.5h3.2L12 6v12l-4.8-3.5H4z" ${S}/><path d="M15.5 9a4 4 0 010 6M18 6.5a7.6 7.6 0 010 11" ${T}/>`),
 
+  music: svg(`<path d="M9 17.5V5.5l10-2v12" ${S}/><circle cx="6.5" cy="17.5" r="2.5" fill="currentColor" ${S}/><circle cx="16.5" cy="15.5" r="2.5" fill="currentColor" ${S}/>`),
+
   vibrate: svg(`<rect x="8" y="3.5" width="8" height="17" rx="2" ${S}/><path d="M3 9v6M21 9v6" ${S}/>`),
 
   swap: svg(`<path d="M4 8h13M13.5 4.5L17 8l-3.5 3.5" ${S}/><path d="M20 16H7M10.5 12.5L7 16l3.5 3.5" ${S}/>`),

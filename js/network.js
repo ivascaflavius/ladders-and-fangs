@@ -5,7 +5,9 @@
 // in game.js/ui.js/main.js talks to Trystero directly.
 
 const STRATEGY_URL = 'https://esm.sh/trystero@0.20.0/torrent';
-const APP_ID = 'ladders-and-fangs-v1';
+// Bump whenever game events change shape, so a cached old client can't join a
+// room it wouldn't understand.
+const APP_ID = 'ladders-and-fangs-v2';
 
 // Several independent public STUN servers instead of relying on Trystero's
 // single default — improves the odds of successful ICE candidate gathering

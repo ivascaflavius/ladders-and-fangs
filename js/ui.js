@@ -1,8 +1,8 @@
 // ui.js
-// Barrel module: re-exports the board (board-render.js), modals (modals.js),
-// sound/haptics (audio.js) and screen switching (screens.js) submodules
-// under one namespace, plus renders the HUD (header, leaderboard, card
-// hand, event log, toasts, menu stats) directly. No game rules live here —
+// Barrel module: re-exports the board (board-render.js), dice (dice.js),
+// modals (modals.js), sound/haptics (audio.js) and screen switching
+// (screens.js) under one namespace, plus renders the HUD (players, choice
+// panel, card hand, event log, toasts), match setup and menu stats. No game rules live here —
 // this layer only reads state and forwards user intent (via callbacks) to
 // whoever wires it up (main.js).
 
@@ -11,11 +11,18 @@ import Settings from './settings.js';
 import Stats from './stats.js';
 import { Icon } from './icons.js';
 import { CARD_META } from './card-meta.js';
+import { CARD_TYPES } from './game.js';
+import { pawnSvg, boardPreview, menuHero } from './art.js';
+import { renderScene } from './scene.js';
+import { highlightChoice } from './board-render.js';
+import { highlightDie } from './dice.js';
+import { playSound, sleep } from './audio.js';
 
 export * from './screens.js';
 export * from './audio.js';
 export * from './board-render.js';
 export * from './modals.js';
+export * from './dice.js';
 
 const el = (id) => document.getElementById(id);
 
@@ -35,6 +42,13 @@ export function initStaticIcons() {
 // way for clarity.
 export function applyTheme() {
   document.documentElement.setAttribute('data-theme', Settings.isDarkTheme() ? 'dark' : 'light');
+  applyScenery(document.documentElement.dataset.board || Settings.getBoardId());
+}
+
+// Tints the whole app (backdrop, tiles, ladder material) for a board.
+export function applyScenery(boardId) {
+  document.documentElement.dataset.board = boardId;
+  renderScene(boardId, Settings.isDarkTheme());
 }
 
 function escapeHtml(text) {
@@ -51,61 +65,23 @@ export function bindSettingsInputs() {
   bindSettingsInputsBase(applyTheme);
 }
 
-// ---------------------------------------------------------------- header
-function renderCardIcons(container, player, cards, revealActual) {
-  container.innerHTML = '';
-  if (cards.length === 0) {
-    container.textContent = '—';
-    return;
-  }
-  cards.forEach((cardType) => {
-    const span = document.createElement('span');
-    if (revealActual) {
-      span.className = 'mini-card';
-      span.innerHTML = CARD_META[cardType].icon;
-      span.title = CARD_META[cardType].label;
-    } else {
-      span.className = 'mini-card mini-card-back';
-      span.innerHTML = Icon.cardBack;
-      span.title = 'Hidden card';
-    }
-    container.appendChild(span);
-  });
-}
-
+// ---------------------------------------------------------------- players
 export function renderHeader(state, myPlayer, oppPlayer) {
   const turnEl = el('turn-indicator');
-  const isMyTurn = state.turn === myPlayer;
-  const turnName = state.players[state.turn].name;
-  const isGameOver = state.phase === 'game-over';
-  // Waiting on the opponent (AI "thinking" delay or a remote human's turn)
-  // is otherwise a silent stretch of nothing happening — an animated
-  // ellipsis (the same one used on the host-waiting screen) makes clear the
-  // game hasn't stalled, not just whose turn it technically is.
-  if (isGameOver) {
-    turnEl.textContent = 'Game Over';
-  } else if (isMyTurn) {
-    turnEl.textContent = 'Your turn';
-  } else {
-    turnEl.innerHTML = `${escapeHtml(turnName)}'s turn<span class="inline-dots">...</span>`;
-  }
+  if (state.phase === 'game-over') turnEl.textContent = 'Game over';
+  else if (state.turn === myPlayer) turnEl.textContent = 'Your turn';
+  else turnEl.innerHTML = `${escapeHtml(state.players[state.turn].name)}'s turn<span class="inline-dots">...</span>`;
 
-  const meChip = el('chip-me');
-  const oppChip = el('chip-opp');
-  // Colors follow the actual host/guest role, not "me vs opponent" — so a
-  // given player's tokens are the same color on both screens.
-  meChip.className = `player-chip ${myPlayer}`;
-  oppChip.className = `player-chip ${oppPlayer}`;
-  meChip.classList.toggle('active-turn', state.turn === myPlayer);
-  oppChip.classList.toggle('active-turn', state.turn === oppPlayer);
-
-  el('chip-me-name').textContent = `${state.players[myPlayer].name} (You)`;
-  el('chip-opp-name').textContent = state.players[oppPlayer].name;
-  // Both players' actual card types are shown — knowing what your opponent
-  // is holding is part of the strategy (e.g. whether a Swap is coming).
-  renderCardIcons(el('chip-me-cards'), myPlayer, state.players[myPlayer].cards, true);
-  renderCardIcons(el('chip-opp-cards'), oppPlayer, state.players[oppPlayer].cards, true);
-
+  // Colours follow the host/guest role, so a player is the same colour on
+  // both screens. Both hands are open: knowing a Swap is coming is part of it.
+  [['chip-me', myPlayer, ' (you)'], ['chip-opp', oppPlayer, '']].forEach(([id, player, suffix]) => {
+    const { name, tokens, cards } = state.players[player];
+    const chip = el(id);
+    chip.className = `player-chip ${player}${state.turn === player ? ' active-turn' : ''}`;
+    chip.innerHTML = `<span class="chip-name">${escapeHtml(name)}${suffix}</span>
+      <span class="chip-tokens">${tokens.map((sq, i) => `<span>${pawnSvg(player, i)}${sq === BoardData.LAST_SQUARE ? Icon.lock : sq || '–'}</span>`).join('')}</span>
+      <span class="chip-cards">${cards.map((c) => `<span title="${CARD_META[c].label}">${CARD_META[c].icon}</span>`).join('')}</span>`;
+  });
   el('stat-turn').textContent = `Turn ${state.stats.turns + 1}`;
 }
 
@@ -129,55 +105,168 @@ export function renderGameTimer(startedAt, endedAt) {
   el('stat-time').textContent = `${mins}:${String(secs).padStart(2, '0')}`;
 }
 
-export function renderLeaderboard(state, myPlayer, oppPlayer) {
-  const container = el('token-leaderboard');
-  container.innerHTML = '';
-  // Each viewer sees their own tokens first — a "me-centric" view rather
-  // than a fixed host/guest order.
-  const order = [
-    [myPlayer, 0], [myPlayer, 1], [oppPlayer, 0], [oppPlayer, 1],
-  ];
-  order.forEach(([player, idx], i) => {
-    if (i === 2) {
-      const sep = document.createElement('div');
-      sep.className = 'leaderboard-sep';
-      container.appendChild(sep);
-    }
-    const square = state.players[player].tokens[idx];
-    const locked = square === BoardData.LAST_SQUARE;
-    const entry = document.createElement('div');
-    entry.className = `leaderboard-entry${locked ? ' locked' : ''}`;
-    const icon = document.createElement('span');
-    icon.className = `mini-token ${player} idx-${idx}`;
-    entry.appendChild(icon);
-    const label = document.createElement('span');
-    label.innerHTML = locked ? `<span class="inline-icon">${Icon.lock}</span>100` : square === 0 ? 'Start' : String(square);
-    entry.appendChild(label);
-    container.appendChild(entry);
+// ---------------------------------------------------------------- choice panel
+// Every decision in a turn shows up here, under (or beside) the board, never
+// on top of it. options: [{ html, cls, disabled, choice, onPick, onHover }]
+export function showPanel({ prompt, coach = false, options = [], cancel = null }) {
+  const promptEl = el('panel-prompt');
+  promptEl.innerHTML = prompt;
+  promptEl.classList.toggle('coach', coach);
+  const row = el('panel-options');
+  row.innerHTML = '';
+  row.classList.toggle('many', options.length > 2);
+  options.forEach((opt) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = `option ${opt.cls || ''}`;
+    btn.innerHTML = opt.html;
+    btn.disabled = !!opt.disabled;
+    if (opt.choice !== undefined) btn.dataset.choice = String(opt.choice);
+    btn.addEventListener('click', opt.onPick);
+    const hover = opt.onHover || (() => {});
+    ['pointerenter', 'focus'].forEach((type) => btn.addEventListener(type, () => hover(true)));
+    ['pointerleave', 'blur'].forEach((type) => btn.addEventListener(type, () => hover(false)));
+    row.appendChild(btn);
   });
+  const cancelBtn = el('btn-panel-cancel');
+  cancelBtn.classList.toggle('hidden', !cancel);
+  cancelBtn.onclick = cancel;
+}
+
+const die = (n) => `<span class="die-glyph">${Icon.diceFace(n)}</span>`;
+const place = (sq) => (sq === 0 ? 'Start' : sq);
+const tag = (cls, html) => `<span class="tag ${cls}">${html}</span>`;
+
+function moveTags(p) {
+  const tags = [];
+  if (p.finishes) tags.push(tag('good', 'Home!'));
+  if (p.captures) tags.push(tag('good', 'Captures'));
+  if (p.type === 'ladder') tags.push(tag('good', 'Ladder'));
+  if (p.card) tags.push(tag('card', 'Card'));
+  if (p.type === 'snake') tags.push(p.shielded ? tag('card', 'Fang · Shield ready') : tag('bad', 'Fang'));
+  if (p.bounced) tags.push(tag('', 'Bounces'));
+  if (p.inTrapZone) tags.push(tag('bad', 'Trap zone'));
+  if (p.risk > 0) tags.push(tag(p.risk >= 0.5 ? 'bad' : 'warn', `Risk ${Math.round(p.risk * 100)}%`));
+  if (p.leaves) tags.push(tag('leaves', `Leaves ${die(p.leaves)}`));
+  return tags.join('');
+}
+
+export function moveOption(p, player, index, onPick) {
+  return {
+    html: `<span class="option-main">${die(p.die)}${pawnSvg(player, p.tokenIndex)}<span>${place(p.from)} → <b>${place(p.to)}</b></span></span><span class="tags">${moveTags(p)}</span>`,
+    choice: index,
+    disabled: p.disabled,
+    onPick,
+    onHover: (on) => { highlightChoice(on ? index : null); highlightDie(on ? p.dieIndex : null); },
+  };
+}
+
+export function cardOption(cardType, onPick) {
+  const meta = CARD_META[cardType];
+  return { cls: 'option-card', html: `<span class="option-main">${meta.icon}<b>${meta.label}</b></span><span class="option-desc">${meta.desc}</span>`, onPick };
+}
+
+export function swapOption(myPlayer, oppPlayer, myIdx, oppIdx, myPos, oppPos, onPick, onHover) {
+  return {
+    html: `<span class="option-main">${pawnSvg(myPlayer, myIdx)}<span>${place(myPos)}</span>${Icon.swap}${pawnSvg(oppPlayer, oppIdx)}<span>${place(oppPos)}</span></span>`,
+    onPick,
+    onHover,
+  };
+}
+
+// The random pick when time runs out: a highlight cycles and slows to a stop.
+export async function animatePanelRoulette(chosenIndex) {
+  const buttons = Array.from(document.querySelectorAll('#panel-options .option:not(:disabled)'));
+  if (buttons.length === 0) return;
+  for (let i = 0; i <= 10; i++) {
+    const at = i === 10 ? chosenIndex % buttons.length : i % buttons.length;
+    buttons.forEach((b, j) => b.classList.toggle('hot', j === at));
+    playSound('click');
+    // eslint-disable-next-line no-await-in-loop
+    await sleep(70 + i * 14);
+  }
+  await sleep(300);
+}
+
+export function setRollButton(enabled, label) {
+  const btn = el('btn-roll');
+  btn.disabled = !enabled;
+  btn.textContent = label;
+}
+
+// One countdown for the whole turn: a bar above the panel. null hides it.
+export function setTurnTimer(remainingSec, totalSec) {
+  const bar = el('turn-timer');
+  bar.classList.toggle('hidden', remainingSec === null);
+  if (remainingSec === null) return;
+  bar.classList.toggle('urgent', remainingSec <= 10);
+  bar.firstElementChild.style.transform = `scaleX(${Math.max(0, remainingSec / totalSec)})`;
+  bar.lastElementChild.textContent = remainingSec <= 10 ? `${remainingSec}s` : '';
 }
 
 // ---------------------------------------------------------------- cards
-// Two fixed slots, always visible (even empty), so the footer layout never
-// reflows as cards are drawn/played.
-export function renderCardHand(state, myPlayer, onPlayCard) {
+// Two fixed slots, always visible, so the footer never reflows. `playable`
+// says which card types can be used at this moment.
+export function renderCardHand(state, myPlayer, playable, onPlayCard) {
   const cards = state.players[myPlayer].cards;
-  const slots = [el('card-hand').querySelector('[data-slot="0"]'), el('card-hand').querySelector('[data-slot="1"]')];
-  slots.forEach((slot, i) => {
-    const cardType = cards[i];
-    slot.innerHTML = '';
-    slot.onclick = null;
-    if (cardType) {
-      const meta = CARD_META[cardType];
-      slot.className = 'card-slot filled';
-      slot.innerHTML = `<span class="card-icon">${meta.icon}</span>`;
-      slot.title = meta.label;
-      slot.onclick = () => onPlayCard(cardType, i);
-    } else {
-      slot.className = 'card-slot';
-      slot.removeAttribute('title');
-    }
+  el('card-hand').querySelectorAll('.card-slot').forEach((slot, i) => {
+    const type = cards[i];
+    const meta = CARD_META[type];
+    slot.className = `card-slot${type ? ' filled' : ''}${type && playable.includes(type) ? ' playable' : ''}`;
+    slot.innerHTML = type ? `${meta.icon}<small>${meta.label}</small>` : '';
+    slot.disabled = !type;
+    slot.title = type ? `${meta.label}: ${meta.desc}` : 'Empty card slot';
+    slot.onclick = type ? () => onPlayCard(type) : null;
   });
+}
+
+export const CARD_HINTS = {
+  [CARD_TYPES.SHIELD]: 'Shield: you’ll be asked when a snake bites',
+  [CARD_TYPES.SWAP]: 'Swap: play it at the start of your turn, instead of rolling',
+  [CARD_TYPES.DOUBLE_MOVE]: 'Double: roll first, then play it to use both dice',
+  [CARD_TYPES.TRAP]: 'Trap: play it at the start of your turn, then roll as usual',
+};
+
+// ---------------------------------------------------------------- match setup
+const DIFFICULTIES = [
+  ['easy', 'Easy', 'Rushes ahead, misses danger'],
+  ['normal', 'Normal', 'Plays sensibly, slips up'],
+  ['hard', 'Hard', 'Thinks a turn ahead'],
+];
+
+export function renderSetup(mode) {
+  el('setup-title').textContent = mode === 'host' ? 'Host a game' : 'Play vs Computer';
+  el('btn-setup-start').textContent = mode === 'host' ? 'Create room' : 'Start match';
+  el('setup-difficulty').classList.toggle('hidden', mode === 'host');
+  const refresh = () => renderSetup(mode);
+
+  const boards = el('setup-boards');
+  boards.innerHTML = '';
+  BoardData.getBoardList().forEach((board) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'board-option';
+    btn.dataset.board = board.id; // scopes the theme's tile and ladder colours
+    btn.setAttribute('aria-pressed', String(Settings.getBoardId() === board.id));
+    btn.innerHTML = `${boardPreview(board)}<b>${board.name}</b><small>${board.tagline}</small>`;
+    btn.onclick = () => { Settings.setBoardId(board.id); applyScenery(board.id); refresh(); };
+    boards.appendChild(btn);
+  });
+
+  const levels = el('setup-levels');
+  levels.innerHTML = '';
+  DIFFICULTIES.forEach(([id, label, desc]) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.setAttribute('aria-pressed', String(Settings.getAiDifficulty() === id));
+    btn.innerHTML = `<b>${label}</b><small>${desc}</small>`;
+    btn.onclick = () => { Settings.setAiDifficulty(id); refresh(); };
+    levels.appendChild(btn);
+  });
+}
+
+export function renderMenuHero() {
+  el('menu-hero').innerHTML = menuHero();
 }
 
 // ---------------------------------------------------------------- log

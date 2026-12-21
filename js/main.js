@@ -17,6 +17,7 @@ import { Icon } from './icons.js';
 import * as AI from './ai.js';
 import BoardData from './board-data.js';
 import Stats from './stats.js';
+import { createTutorial, TUTORIAL_BOARD } from './tutorial.js';
 
 const SESSION_KEY = 'laddersAndFangs.session.v1';
 const COMPUTER_NAME = 'Computer';
@@ -57,6 +58,7 @@ function updateTabTitleFlash() {
 // auto-pausing on those was reported as too trigger-happy. visibilitychange
 // only fires when the tab itself is actually hidden/backgrounded.
 document.addEventListener('visibilitychange', () => {
+  UI.setMusicPlaying(!document.hidden && !isPaused);
   if (!document.hidden) stopTitleFlash();
   else {
     updateTabTitleFlash();
@@ -81,7 +83,11 @@ let disconnectDeadline = null;
 // handler (roll button, token taps, card hand) already works unmodified.
 let vsComputer = false;
 let computerActionTimer = null;
-let trapPlacementActive = false;
+// What the player is in the middle of before rolling: null, 'trap' (picking a
+// square) or 'swap' (picking two pawns). Purely local until it's confirmed.
+let cardMode = null;
+// The guided first match (see tutorial.js), or null in a normal one.
+let tutorial = null;
 // True from the moment we notice the opponent has dropped until they say
 // HELLO again — lets us tell "first handshake of the match" apart from
 // "they actually came back", so the reconnect toast only fires for the
@@ -153,118 +159,124 @@ function resetNetwork() {
   networkRoom = null;
 }
 
-// Move-trace animation is asynchronous (walking through squares takes real
-// time), but state updates can arrive faster than the animation plays — e.g.
-// a network event landing mid-animation. Serializing all processing through
-// one chained promise guarantees traces are animated in order, one at a
-// time, and every processing step still ends with a renderGame() call.
+// Every state change is queued and replayed in order: dice tumble, pawns walk,
+// then the screen settles. Events can arrive faster than they animate, so each
+// one animates its own snapshot, and controls only come back once the queue
+// has caught up with the live state.
 let animationChain = Promise.resolve();
-let lastAnimatedTraceId = null;
-let lastAnimatedTraceLen = 0;
+let animatedRollId = 0;
+let animatedTraceId = 0;
+let animatedTraceLen = 0;
+let announcedLogLen = 0;
+// Bumped whenever a match starts or ends, so animations queued for the
+// previous one quietly drop out.
+let matchEpoch = 0;
 
-function processStateChange({ skipAnimation = false } = {}) {
+function processStateChange() {
+  const snapshot = gameState;
+  const epoch = matchEpoch;
+  const stale = () => epoch !== matchEpoch;
+  stopTurnTimer();
+  UI.clearChoices();
+  UI.showPanel({ prompt: '' });
+  UI.setRollButton(false, 'Roll');
   animationChain = animationChain
     .then(async () => {
-      if (!gameState) {
-        renderGame();
-        return;
+      if (stale()) return;
+      if (snapshot.rollId !== animatedRollId) {
+        animatedRollId = snapshot.rollId;
+        if (snapshot.dice) await UI.animateRoll(snapshot);
+        if (stale()) return;
       }
-      if (skipAnimation) {
-        lastAnimatedTraceId = gameState.moveTraceId;
-        lastAnimatedTraceLen = gameState.moveTrace.length;
-        renderGame();
-        return;
+      if (snapshot.moveTraceId !== animatedTraceId) {
+        animatedTraceId = snapshot.moveTraceId;
+        animatedTraceLen = 0;
       }
-      if (gameState.moveTraceId !== lastAnimatedTraceId) {
-        lastAnimatedTraceId = gameState.moveTraceId;
-        lastAnimatedTraceLen = 0;
-      }
-      const newEntries = gameState.moveTrace.slice(lastAnimatedTraceLen);
-      lastAnimatedTraceLen = gameState.moveTrace.length;
-      if (newEntries.length > 0) {
-        await UI.animateTrace(newEntries);
-      }
-      renderGame();
+      const steps = snapshot.moveTrace.slice(animatedTraceLen);
+      animatedTraceLen = snapshot.moveTrace.length;
+      if (steps.length > 0) await UI.animateTrace(steps);
     })
-    .catch((err) => {
-      // eslint-disable-next-line no-console
-      console.error('Animation pipeline error', err);
-      renderGame();
-    })
+    // eslint-disable-next-line no-console
+    .catch((err) => console.error('Animation error', err))
     .then(() => {
-      if (vsComputer) maybeRunComputerTurn();
+      if (stale()) return;
+      announce(snapshot);
+      UI.renderTokens(snapshot);
+      if (snapshot !== gameState) return; // more to play before handing over
+      renderGame();
+      maybeRunComputerTurn();
     });
   return animationChain;
 }
 
-function applyAndMaybeBroadcast(event, broadcast) {
-  gameState = Game.reduce(gameState, event);
-  if (broadcast) send(event);
+function applyAndBroadcast(event) {
+  const next = Game.reduce(gameState, event);
+  if (next === gameState) {
+    renderGame(); // not legal (any more): just give the controls back
+    return;
+  }
+  gameState = next;
+  send(event);
   processStateChange();
 }
 
-// ---------------------------------------------------------------- computer opponent (single-player)
-// Runs one decision for the AI's turn, then relies on processStateChange's
-// chain to call this again once the resulting animation/state settles —
-// naturally advancing through ROLLING -> CHOOSE_TOKEN -> (SHIELD_DECISION?)
-// -> back to the human's turn, one scheduled step at a time.
-function maybeRunComputerTurn() {
-  if (isPaused || !vsComputer || !gameState || gameState.turn !== oppPlayer) return;
-  if (gameState.phase === Game.Phase.GAME_OVER) return;
+// Toasts and sounds for things the board animation doesn't already show.
+const TOASTS = {
+  capture: Icon.fang, trap: Icon.trap, trapSet: Icon.trap, swap: Icon.swap,
+  double: Icon.fastForward, shield: Icon.shield, forfeit: Icon.hourglass, auto: Icon.hourglass,
+};
+const LOG_SOUNDS = { trapSet: 'card', swap: 'card', double: 'card', forfeit: 'cardEmpty' };
 
-  if (gameState.phase === Game.Phase.SHIELD_DECISION) {
-    if (!gameState.pending || gameState.pending.player !== oppPlayer) return;
-    scheduleComputerAction(() => {
-      const useShield = AI.shouldUseShield(gameState, oppPlayer);
-      applyAndMaybeBroadcast(Game.prepareShieldDecisionEvent(gameState, oppPlayer, useShield), true);
-    });
-    return;
-  }
-
-  if (gameState.phase === Game.Phase.CARD_CHOICE) {
-    if (!gameState.pending || gameState.pending.player !== oppPlayer) return;
-    scheduleComputerAction(() => {
-      const chosenIndex = AI.chooseCardOption(gameState.pending.cardChoice.options);
-      applyAndMaybeBroadcast(Game.prepareCardChoiceEvent(gameState, oppPlayer, chosenIndex), true);
-    });
-    return;
-  }
-
-  if (gameState.phase === Game.Phase.CHOOSE_TOKEN) {
-    scheduleComputerAction(() => {
-      const decision = AI.chooseTokenMoveOrDouble(gameState, oppPlayer, gameState.lastRoll, Settings.getAiDifficulty());
-      if (!decision) return;
-      if (decision.type === 'double') {
-        applyAndMaybeBroadcast(Game.prepareDoubleMoveEvent(gameState, oppPlayer), true);
-      } else {
-        applyAndMaybeBroadcast(Game.prepareChooseTokenEvent(gameState, oppPlayer, decision.tokenIndex), true);
-      }
-    });
-    return;
-  }
-
-  if (gameState.phase === Game.Phase.ROLLING) {
-    scheduleComputerAction(() => {
-      const trapSquare = AI.chooseTrapSquare(gameState, oppPlayer, Settings.getAiDifficulty());
-      if (trapSquare !== null) {
-        applyAndMaybeBroadcast(Game.prepareTrapEvent(gameState, oppPlayer, trapSquare), true);
-        return;
-      }
-      const swap = AI.chooseSwap(gameState, oppPlayer);
-      if (swap) {
-        applyAndMaybeBroadcast(Game.prepareSwapEvent(gameState, oppPlayer, swap.myIdx, swap.oppIdx), true);
-        return;
-      }
-      applyAndMaybeBroadcast(Game.prepareRollEvent(gameState, oppPlayer), true);
-    });
-  }
+function announce(state) {
+  const fresh = state.log.slice(announcedLogLen);
+  announcedLogLen = state.log.length;
+  fresh.forEach((entry) => { if (LOG_SOUNDS[entry.kind]) UI.playSound(LOG_SOUNDS[entry.kind]); });
+  const notable = fresh.filter((entry) => TOASTS[entry.kind]).pop();
+  if (notable) UI.flashEventToast(notable.text, TOASTS[notable.kind]);
 }
 
-// A short "thinking" delay before each computer action — instant decisions
-// would feel jarring and make its moves hard to follow.
-function scheduleComputerAction(fn) {
+// ---------------------------------------------------------------- computer opponent (single-player)
+let matchDifficulty = 'normal';
+
+// Takes one decision, then processStateChange() calls back here once it has
+// played out — so a turn advances one visible step at a time.
+function maybeRunComputerTurn() {
+  if (isPaused || !vsComputer || !gameState || gameState.turn !== oppPlayer) return;
+  if (tutorial && tutorial.needsAck(gameState)) return;
+  const { phase } = gameState;
+  if (phase === Game.Phase.GAME_OVER) return;
   clearTimeout(computerActionTimer);
-  computerActionTimer = setTimeout(fn, 650 + Math.random() * 500);
+  const epoch = matchEpoch;
+  computerActionTimer = setTimeout(() => {
+    if (epoch === matchEpoch && !isPaused) applyAndBroadcast(computerDecision(phase));
+  }, 550 + Math.random() * 400);
+}
+
+function computerDecision(phase) {
+  const s = gameState;
+  const level = matchDifficulty;
+  if (phase === Game.Phase.SHIELD_DECISION) {
+    return Game.prepareShieldDecisionEvent(s, oppPlayer, AI.shouldUseShield(s, oppPlayer, level));
+  }
+  if (phase === Game.Phase.CARD_CHOICE) {
+    return Game.prepareCardChoiceEvent(s, oppPlayer, AI.chooseCardOption(s, oppPlayer, level));
+  }
+  if (phase === Game.Phase.CHOOSE_TOKEN) {
+    const move = (tutorial && tutorial.computerMove(s)) || AI.chooseMove(s, oppPlayer, level);
+    return move.type === 'double'
+      ? Game.prepareDoubleMoveEvent(s, oppPlayer)
+      : Game.prepareMoveEvent(s, oppPlayer, move.tokenIndex, move.dieIndex);
+  }
+  const trapSquare = AI.chooseTrapSquare(s, oppPlayer, level);
+  if (trapSquare !== null) return Game.prepareTrapEvent(s, oppPlayer, trapSquare);
+  const swap = AI.chooseSwap(s, oppPlayer, level);
+  if (swap) return Game.prepareSwapEvent(s, oppPlayer, swap.myIdx, swap.oppIdx);
+  return rollEvent(oppPlayer);
+}
+
+function rollEvent(player) {
+  const event = Game.prepareRollEvent(gameState, player);
+  return tutorial ? tutorial.roll(event, gameState) : event;
 }
 
 // ---------------------------------------------------------------- incoming events
@@ -277,9 +289,16 @@ function handleIncoming(data) {
       // is joining fresh or reconnecting. Tell them who I am and hand them
       // the authoritative state.
       gameState = Game.reduce(gameState, { type: 'SET_NAME', player: oppPlayer, name: data.name });
-      send({ type: 'SYNC_STATE', state: gameState });
-      send({ type: 'HELLO', name: Settings.getPlayerName() });
-      renderGame();
+      // Answer a hello once. Answering an answer would have both sides
+      // resyncing each other forever after a reconnect.
+      if (!data.reply) {
+        send({ type: 'SYNC_STATE', state: gameState });
+        send({ type: 'HELLO', name: Settings.getPlayerName(), reply: true });
+      }
+      // A reloading tab can say "paused" on its way out; it's back now.
+      remoteOpponentPaused = false;
+      UI.hideOpponentPausedOverlay();
+      processStateChange();
       UI.hideDisconnectOverlay();
       clearDisconnectTimer();
       if (opponentWasDisconnected) {
@@ -292,7 +311,7 @@ function handleIncoming(data) {
       // rides along inside gameState.boardId in the SYNC_STATE sent below,
       // so the guest's client renders the same board rather than its own.
       gameState = Game.createInitialState(Settings.getPlayerName(), data.name, Settings.getBoardId());
-      send({ type: 'HELLO', name: Settings.getPlayerName() });
+      send({ type: 'HELLO', name: Settings.getPlayerName(), reply: true });
       send({ type: 'SYNC_STATE', state: gameState });
       if (networkRoom) saveSession(networkRoom.roomCode, 'host', true);
       enterGameScreen();
@@ -301,10 +320,15 @@ function handleIncoming(data) {
   }
 
   if (data.type === 'SYNC_STATE') {
-    gameState = data.state;
     UI.hideDisconnectOverlay();
     clearDisconnectTimer();
-    enterGameScreen();
+    // After a short drop both sides still hold the match and both offer
+    // their copy: keep whichever has seen more of it.
+    const sameMatch = gameState && gameState.startedAt === data.state.startedAt;
+    if (!sameMatch || data.state.log.length > gameState.log.length) {
+      gameState = data.state;
+      enterGameScreen();
+    }
     if (isRejoining) {
       isRejoining = false;
       UI.flashEventToast('Reconnected!', Icon.link);
@@ -325,8 +349,7 @@ function handleIncoming(data) {
   // opponent still needs to know so their client can block interaction too.
   if (data.type === 'PAUSE') {
     remoteOpponentPaused = true;
-    stopRollTimer();
-    stopChoiceTimer();
+    stopTurnTimer();
     // Quits straight away rather than routing through quitGame()'s confirm
     // dialog — clicking Quit on an overlay that's already asking "do you
     // want to leave?" shouldn't stack a second confirmation on top of it.
@@ -395,14 +418,19 @@ function clearDisconnectTimer() {
 // stuck on the disconnect screen with a dead button.
 function abandonMatch() {
   clearDisconnectTimer();
+  UI.hideDisconnectOverlay();
+  leaveMatch();
+}
+
+// Drops everything belonging to the current match and returns to the menu.
+function leaveMatch() {
+  matchEpoch++;
   clearTimeout(computerActionTimer);
   stopGameTimer();
-  stopRollTimer();
-  stopChoiceTimer();
+  stopTurnTimer();
   stopTitleFlash();
-  UI.hideDisconnectOverlay();
-  UI.exitTrapPlacementMode();
-  trapPlacementActive = false;
+  setCardMode(null);
+  tutorial = null;
   opponentWasDisconnected = false;
   isRejoining = false;
   isPaused = false;
@@ -412,20 +440,22 @@ function abandonMatch() {
   gameState = null;
   vsComputer = false;
   clearSession();
-  UI.showScreen('screen-menu'); renderMenuStats();
+  showMenu();
 }
 
 // ---------------------------------------------------------------- vs computer
-function startComputerGame() {
+function startComputerGame({ guided = false } = {}) {
   resetNetwork();
   clearTimeout(computerActionTimer);
-  UI.exitTrapPlacementMode();
-  trapPlacementActive = false;
+  setCardMode(null);
+  tutorial = guided ? createTutorial() : null;
   myPlayer = 'host';
   oppPlayer = 'guest';
   vsComputer = true;
+  matchDifficulty = guided ? 'easy' : Settings.getAiDifficulty();
   clearSession(); // single-player has no room to rejoin
-  gameState = Game.createInitialState(Settings.getPlayerName(), COMPUTER_NAME, Settings.getBoardId());
+  const boardId = guided ? TUTORIAL_BOARD : Settings.getBoardId();
+  gameState = Game.createInitialState(Settings.getPlayerName(), COMPUTER_NAME, boardId);
   enterGameScreen();
 }
 
@@ -514,7 +544,7 @@ async function attemptAutoRejoin() {
     } catch (err) {
       resetNetwork();
       clearSession();
-      UI.showScreen('screen-menu'); renderMenuStats();
+      showMenu();
     }
     return;
   }
@@ -536,7 +566,7 @@ async function attemptAutoRejoin() {
     isRejoining = false;
     resetNetwork();
     clearSession();
-    UI.showScreen('screen-menu'); renderMenuStats();
+    showMenu();
   }
 }
 
@@ -551,520 +581,320 @@ function startGameTimer() {
   }, 1000);
 }
 function stopGameTimer() {
-  if (gameTimerInterval) {
-    clearInterval(gameTimerInterval);
-    gameTimerInterval = null;
-  }
+  clearInterval(gameTimerInterval);
+  gameTimerInterval = null;
 }
 
-// The countdown only needs to display for the player whose own client would
-// broadcast the forfeit — showing it while watching the opponent (or the
-// computer) roll would tick down to zero for no reason on the passive side.
-const ROLL_TIME_LIMIT_SEC = 30;
-let rollTimerInterval = null;
-let rollTimerDeadline = null;
-let rollTimerKey = null;
+// One countdown per decision, run only by the player making it. Running out
+// before rolling loses the turn; running out on a choice makes it for you.
+const DECISION_SECONDS = 40;
+let turnTimerInterval = null;
+let turnTimerKey = null;
 
-function updateRollTimer() {
-  if (isPaused || remoteOpponentPaused || !gameState || gameState.phase !== Game.Phase.ROLLING || !isMyTurn()) {
-    stopRollTimer();
+function updateTurnTimer() {
+  const mine = isMyTurn() && gameState.phase !== Game.Phase.GAME_OVER;
+  if (!mine || isPaused || remoteOpponentPaused || tutorial) {
+    stopTurnTimer();
     return;
   }
-  const key = `${gameState.turn}-${gameState.stats.turns}`;
-  if (key !== rollTimerKey) {
-    rollTimerKey = key;
-    rollTimerDeadline = Date.now() + ROLL_TIME_LIMIT_SEC * 1000;
-    if (rollTimerInterval) clearInterval(rollTimerInterval);
-    rollTimerInterval = setInterval(tickRollTimer, 250);
-  }
-  tickRollTimer();
-}
-
-function tickRollTimer() {
-  if (!gameState || gameState.phase !== Game.Phase.ROLLING) {
-    stopRollTimer();
-    return;
-  }
-  const remainingMs = rollTimerDeadline - Date.now();
-  UI.setRollTimer(Math.max(0, Math.ceil(remainingMs / 1000)));
-  if (remainingMs <= 0) {
-    stopRollTimer();
-    if (isMyTurn()) {
-      applyAndMaybeBroadcast(Game.prepareForfeitEvent(gameState, myPlayer), true);
+  const key = [gameState.stats.turns, gameState.phase, gameState.log.length].join('-');
+  if (key === turnTimerKey) return;
+  stopTurnTimer();
+  turnTimerKey = key;
+  const deadline = Date.now() + DECISION_SECONDS * 1000;
+  const tick = () => {
+    const remaining = Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
+    UI.setTurnTimer(remaining, DECISION_SECONDS);
+    if (remaining === 0) {
+      stopTurnTimer();
+      resolveTimeout();
     }
-  }
+  };
+  turnTimerInterval = setInterval(tick, 250);
+  tick();
 }
 
-function stopRollTimer() {
-  if (rollTimerInterval) {
-    clearInterval(rollTimerInterval);
-    rollTimerInterval = null;
-  }
-  rollTimerKey = null;
-  UI.setRollTimer(null);
+function stopTurnTimer() {
+  clearInterval(turnTimerInterval);
+  turnTimerInterval = null;
+  turnTimerKey = null;
+  UI.setTurnTimer(null);
 }
 
-// Idle-choice timer: when it's my turn and I'm sitting on a token-choice
-// (incl. Double Move) or shield decision without acting, a 30s countdown
-// runs in that modal. On timeout, a random valid option is picked — with a
-// visible "cycling through the choices" roulette effect first — and it's
-// logged/toasted as an auto-pick so both players understand what happened.
-const CHOICE_TIME_LIMIT_SEC = 30;
-let choiceTimerInterval = null;
-let choiceTimerDeadline = null;
-let choiceTimerKey = null;
-let choiceTimerTarget = null; // 'dice-modal-timer' | 'shield-modal-timer' | 'trap-prompt-timer' | 'card-choice-timer'
-
-function updateChoiceTimer() {
-  if (isPaused || remoteOpponentPaused) {
-    stopChoiceTimer();
+async function resolveTimeout() {
+  const state = gameState;
+  const { phase } = state;
+  if (phase === Game.Phase.ROLLING) {
+    setCardMode(null);
+    applyAndBroadcast(Game.prepareForfeitEvent(state, myPlayer));
     return;
   }
-  const tokenChoiceOpen = gameState && isMyTurn() && gameState.phase === Game.Phase.CHOOSE_TOKEN && UI.isDiceModalOpen();
-  const shieldChoiceOpen = gameState && gameState.phase === Game.Phase.SHIELD_DECISION
-    && gameState.pending && gameState.pending.player === myPlayer;
-  const cardChoiceOpen = gameState && gameState.phase === Game.Phase.CARD_CHOICE
-    && gameState.pending && gameState.pending.player === myPlayer;
-  const trapChoiceOpen = trapPlacementActive;
-
-  if (!tokenChoiceOpen && !shieldChoiceOpen && !trapChoiceOpen && !cardChoiceOpen) {
-    stopChoiceTimer();
-    return;
+  // Only ever picks a real move, so time running out can't burn a card.
+  let index = 0;
+  let event;
+  if (phase === Game.Phase.CHOOSE_TOKEN) {
+    const moves = Game.legalMoves(state, myPlayer);
+    index = Math.floor(Math.random() * moves.length);
+    const move = choicePreviews(state)[index];
+    event = Game.prepareMoveEvent(state, myPlayer, move.tokenIndex, move.dieIndex, true);
+  } else if (phase === Game.Phase.CARD_CHOICE) {
+    index = Math.floor(Math.random() * state.pending.cardChoice.options.length);
+    event = Game.prepareCardChoiceEvent(state, myPlayer, index, true);
+  } else {
+    event = Game.prepareShieldDecisionEvent(state, myPlayer, true, true);
   }
-
-  const target = tokenChoiceOpen
-    ? 'dice-modal-timer'
-    : trapChoiceOpen
-      ? 'trap-prompt-timer'
-      : cardChoiceOpen
-        ? 'card-choice-timer'
-        : 'shield-modal-timer';
-  const key = tokenChoiceOpen
-    ? `choice-${gameState.moveTraceId}`
-    : trapChoiceOpen
-      ? `trap-${gameState.stats.turns}`
-      : cardChoiceOpen
-        ? `card-${gameState.moveTraceId}-${gameState.pending.queue.length}`
-        : `shield-${gameState.moveTraceId}-${gameState.pending.queue.length}`;
-
-  if (key !== choiceTimerKey) {
-    choiceTimerKey = key;
-    choiceTimerTarget = target;
-    choiceTimerDeadline = Date.now() + CHOICE_TIME_LIMIT_SEC * 1000;
-    if (choiceTimerInterval) clearInterval(choiceTimerInterval);
-    choiceTimerInterval = setInterval(tickChoiceTimer, 250);
-  }
-  tickChoiceTimer();
+  await UI.animatePanelRoulette(index);
+  if (gameState === state && !isPaused) applyAndBroadcast(event);
 }
 
-function tickChoiceTimer() {
-  const remainingMs = choiceTimerDeadline - Date.now();
-  const remainingSec = Math.max(0, Math.ceil(remainingMs / 1000));
-  UI.setChoiceTimer(choiceTimerTarget, remainingSec);
-  if (remainingMs <= 0) {
-    const target = choiceTimerTarget;
-    stopChoiceTimer();
-    resolveChoiceTimeout(target);
-  }
-}
-
-function stopChoiceTimer() {
-  if (choiceTimerInterval) {
-    clearInterval(choiceTimerInterval);
-    choiceTimerInterval = null;
-  }
-  if (choiceTimerTarget) UI.setChoiceTimer(choiceTimerTarget, null);
-  choiceTimerKey = null;
-  choiceTimerTarget = null;
-}
-
-async function resolveChoiceTimeout(target) {
-  if (!gameState) return;
-
-  if (target === 'dice-modal-timer' && gameState.phase === Game.Phase.CHOOSE_TOKEN && isMyTurn()) {
-    const legal = Game.legalTokenIndices(gameState, myPlayer, gameState.lastRoll);
-    const hasDoubleMove = gameState.players[myPlayer].cards.includes(Game.CARD_TYPES.DOUBLE_MOVE);
-    const options = [...legal.map((idx) => ({ kind: 'token', idx })), ...(hasDoubleMove ? [{ kind: 'double' }] : [])];
-    if (options.length === 0) return;
-    const chosenPos = Math.floor(Math.random() * options.length);
-    const chosen = options[chosenPos];
-    await UI.animateModalRoulette('#dice-modal-tokens .dice-modal-choice', chosenPos);
-    UI.closeDiceModal();
-    if (chosen.kind === 'double') {
-      playDoubleMove(true);
-    } else {
-      onTokenTap(myPlayer, chosen.idx, true);
-    }
-    return;
-  }
-
-  if (target === 'shield-modal-timer' && gameState.phase === Game.Phase.SHIELD_DECISION
-    && gameState.pending && gameState.pending.player === myPlayer) {
-    const useShield = Math.random() < 0.5;
-    await UI.animateModalRoulette('#shield-overlay .btn', useShield ? 0 : 1);
-    const event = Game.prepareShieldDecisionEvent(gameState, myPlayer, useShield, true);
-    applyAndMaybeBroadcast(event, true);
-    return;
-  }
-
-  if (target === 'card-choice-timer' && gameState.phase === Game.Phase.CARD_CHOICE
-    && gameState.pending && gameState.pending.player === myPlayer) {
-    const chosenIndex = Math.random() < 0.5 ? 0 : 1;
-    await UI.animateModalRoulette('#card-choice-buttons .btn', chosenIndex);
-    const event = Game.prepareCardChoiceEvent(gameState, myPlayer, chosenIndex, true);
-    applyAndMaybeBroadcast(event, true);
-    return;
-  }
-
-  if (target === 'trap-prompt-timer' && trapPlacementActive) {
-    const eligible = [];
-    for (let sq = 1; sq < BoardData.LAST_SQUARE; sq++) {
-      if (Game.isTrapPlaceable(gameState, sq)) eligible.push(sq);
-    }
-    trapPlacementActive = false;
-    UI.exitTrapPlacementMode();
-    if (eligible.length === 0) {
-      // Nowhere left to place it — just let the turn continue as ROLLING;
-      // renderGame() (triggered by the next tick) will restart the roll timer.
-      renderGame();
-      return;
-    }
-    const square = eligible[Math.floor(Math.random() * eligible.length)];
-    const event = Game.prepareTrapEvent(gameState, myPlayer, square, true);
-    UI.playSound('card');
-    UI.haptic('card');
-    applyAndMaybeBroadcast(event, true);
-  }
-}
-
-// Rebuilds the board DOM only when the match's board actually differs from
-// whatever's currently rendered — cheap to call on every match-entry path
-// (fresh host/computer game, guest joining/reconnecting, rematch) without
-// tearing down and rebuilding the board on every rematch of the same one.
-let lastRenderedBoardId = null;
+// Rebuilds the board only when the match's board actually changed.
+let renderedBoardId = null;
 function applyActiveBoard(boardId) {
-  if (boardId === lastRenderedBoardId) return;
-  BoardData.setBoard(boardId);
-  UI.initBoard();
-  lastRenderedBoardId = BoardData.getBoardId();
+  if (boardId !== renderedBoardId) {
+    BoardData.setBoard(boardId);
+    UI.initBoard();
+    renderedBoardId = BoardData.getBoardId();
+  }
+  UI.applyScenery(renderedBoardId);
+  UI.setMusicMood(renderedBoardId);
 }
 
 function enterGameScreen() {
+  matchEpoch++;
+  animationChain = Promise.resolve();
   applyActiveBoard(gameState.boardId);
-  // Skip past any history already in the synced state so reconnecting/joining
-  // doesn't replay every past event's sound/toast/move-animation at once.
-  lastAnnouncedLogLen = gameState ? gameState.log.length : 0;
-  lastAnimatedTraceId = gameState ? gameState.moveTraceId : null;
-  lastAnimatedTraceLen = gameState ? gameState.moveTrace.length : 0;
+  // Joining or reconnecting picks up from the current state rather than
+  // replaying everything that already happened.
+  announcedLogLen = gameState.log.length;
+  animatedRollId = gameState.rollId;
+  animatedTraceId = gameState.moveTraceId;
+  animatedTraceLen = gameState.moveTrace.length;
   matchStatsRecorded = false;
   isPaused = false;
   remoteOpponentPaused = false;
   UI.hideOpponentPausedOverlay();
+  setCardMode(null);
   UI.resetLogTracking();
   UI.showScreen('screen-game');
   startGameTimer();
   renderGame();
+  maybeRunComputerTurn();
 }
 
 function isMyTurn() {
-  return gameState && gameState.turn === myPlayer;
-}
-
-let lastAnnouncedLogLen = 0;
-function announceLogEvents() {
-  if (gameState.log.length <= lastAnnouncedLogLen) {
-    if (gameState.log.length < lastAnnouncedLogLen) lastAnnouncedLogLen = 0; // new match
-    return;
-  }
-  const newEntries = gameState.log.slice(lastAnnouncedLogLen);
-  newEntries.forEach((entry) => {
-    const text = entry.text;
-    if (text.includes('captured')) {
-      UI.playSound('capture');
-      UI.haptic('capture');
-    } else if (text.includes('climbed a ladder')) {
-      UI.playSound('ladder');
-      UI.haptic('move');
-    } else if (text.includes('bitten') || text.includes('slid')) {
-      UI.playSound('snake');
-      UI.haptic('capture');
-    } else if (text.includes('triggered') && text.includes('trap')) {
-      UI.playSound('trap');
-      UI.haptic('capture');
-    } else if (text.includes('hand is full')) {
-      UI.playSound('cardEmpty');
-      UI.haptic('step');
-    } else if (text.includes('drew a') || text.includes('chose a') || text.includes('played') || text.includes('set a trap')) {
-      UI.playSound('card');
-      UI.haptic('card');
-    }
-  });
-  // Surface the "took too long" auto-pick note if present in this batch —
-  // it's the more noteworthy event even if it's not the last log line.
-  const autoPickEntry = newEntries.find((e) => e.text.includes('took too long'));
-  UI.flashEventToast(autoPickEntry ? autoPickEntry.text : newEntries[newEntries.length - 1].text);
-  lastAnnouncedLogLen = gameState.log.length;
+  return !!gameState && gameState.turn === myPlayer;
 }
 
 function renderGame() {
   if (!gameState) return;
-  announceLogEvents();
-  UI.renderHeader(gameState, myPlayer, oppPlayer);
-  UI.renderGameTimer(gameState.startedAt, gameState.endedAt);
-  UI.renderLeaderboard(gameState, myPlayer, oppPlayer);
-  UI.renderCardHand(gameState, myPlayer, onPlayCard);
-  UI.renderLog(gameState);
-  UI.renderTraps(gameState, myPlayer);
-  UI.setTurnGlow(gameState.phase === Game.Phase.GAME_OVER ? null : gameState.turn);
-
-  const selectable = [];
-  if (isMyTurn() && gameState.phase === Game.Phase.CHOOSE_TOKEN) {
-    const legal = Game.legalTokenIndices(gameState, myPlayer, gameState.lastRoll);
-    legal.forEach((tokenIndex) => selectable.push({ player: myPlayer, tokenIndex }));
+  const state = gameState;
+  if (tutorial && tutorial.isOver(state)) tutorial = null;
+  if (state.phase === Game.Phase.GAME_OVER) {
+    finishMatch(state);
+    return;
   }
-  UI.renderTokens(gameState, selectable, onTokenTap);
+  UI.renderHeader(state, myPlayer, oppPlayer);
+  UI.renderGameTimer(state.startedAt, state.endedAt);
+  UI.renderLog(state);
+  UI.renderTokens(state);
+  UI.renderTraps(state, myPlayer);
+  UI.renderDice(state);
+  UI.setTurnGlow(state.turn);
+  UI.setMusicTension(tensionLevel(state));
 
-  const rollable = isMyTurn() && gameState.phase === Game.Phase.ROLLING;
-  UI.setRollButtonEnabled(rollable, rollable ? 'Roll' : isMyTurn() ? 'Choose a token' : 'Waiting…');
-  updateRollTimer();
-
-  if (isMyTurn() && gameState.phase === Game.Phase.CHOOSE_TOKEN) {
-    const legal = Game.legalTokenIndices(gameState, myPlayer, gameState.lastRoll);
-    const hasDoubleMove = gameState.players[myPlayer].cards.includes(Game.CARD_TYPES.DOUBLE_MOVE);
-    // Double Move can rescue an otherwise-forfeited roll (e.g. one token is
-    // already locked at 100 and the other can't fit the roll normally, but
-    // could fit roll*2) — game.js's applyRoll already accounted for this when
-    // deciding to enter CHOOSE_TOKEN at all, so the modal must offer it even
-    // with zero normally-legal token moves.
-    const doubleMoveViable = hasDoubleMove && Game.canPlayDoubleMove(gameState, myPlayer, gameState.lastRoll);
-    if (legal.length > 1 || (legal.length === 1 && hasDoubleMove) || (legal.length === 0 && doubleMoveViable)) {
-      // If we got here without the roll animation having run (e.g. a fresh
-      // SYNC_STATE arrived mid-choice on reconnect), open the modal directly.
-      if (!UI.isDiceModalOpen()) {
-        UI.openDiceModal();
-        UI.setDiceModalResult(gameState.lastRoll);
-      }
-      const options = legal.map((idx) => ({
-        player: myPlayer,
-        ...Game.previewMove(gameState, myPlayer, idx, gameState.lastRoll),
-      }));
-      const hasLockedToken = gameState.players[myPlayer].tokens.some((pos) => !Game.isTokenSwappable(pos));
-      // Only wire up a working button when Double Move would actually do
-      // something — with a token locked at 100, the other token might not
-      // fit roll*2 (e.g. 99 + 1*2 = 101), in which case the button must show
-      // as disabled instead of quietly wasting the card and the turn.
-      const doubleMove = hasDoubleMove
-        ? {
-            onPlay: () => { stopChoiceTimer(); UI.closeDiceModal(); playDoubleMove(); },
-            locked: hasLockedToken,
-            disabled: !doubleMoveViable,
-          }
-        : null;
-      UI.showDiceModalTokenChoice(
-        options,
-        (tokenIndex) => { stopChoiceTimer(); UI.closeDiceModal(); onTokenTap(myPlayer, tokenIndex); },
-        doubleMove,
-      );
-    } else {
-      UI.closeDiceModal();
-      if (legal.length === 1) {
-        // onTokenTap mutates the shared `gameState` synchronously (applying
-        // the move, possibly all the way to GAME_OVER) and schedules its own
-        // animated re-render via processStateChange. Bail out of *this*
-        // renderGame() call right away instead of falling through to the
-        // code below (shield/card-choice/game-over checks) — that code would
-        // otherwise run against the already-mutated post-move state before
-        // the move's animation has had a chance to play, e.g. popping the
-        // victory modal instantly instead of after the token visibly lands.
-        onTokenTap(myPlayer, legal[0]);
-        return;
-      }
-    }
-  } else if (!rollInProgress) {
-    UI.closeDiceModal();
-  }
-
-  if (
-    gameState.phase === Game.Phase.SHIELD_DECISION &&
-    gameState.pending &&
-    gameState.pending.player === myPlayer
-  ) {
-    UI.showShieldOverlay((useShield) => {
-      stopChoiceTimer();
-      const event = Game.prepareShieldDecisionEvent(gameState, myPlayer, useShield);
-      applyAndMaybeBroadcast(event, true);
-    });
-  } else {
-    UI.hideOverlay('shield-overlay');
-  }
-
-  if (
-    gameState.phase === Game.Phase.CARD_CHOICE &&
-    gameState.pending &&
-    gameState.pending.player === myPlayer
-  ) {
-    UI.showCardChoiceOverlay(gameState.pending.cardChoice.options, (chosenIndex) => {
-      stopChoiceTimer();
-      const event = Game.prepareCardChoiceEvent(gameState, myPlayer, chosenIndex);
-      applyAndMaybeBroadcast(event, true);
-    });
-  } else {
-    UI.hideOverlay('card-choice-overlay');
-  }
-  updateChoiceTimer();
+  const rolling = isMyTurn() && state.phase === Game.Phase.ROLLING;
+  UI.renderCardHand(state, myPlayer, playableCards(state), onPlayCard);
+  UI.setRollButton(rolling && !cardMode, state.passedDie ? 'Roll 1' : 'Roll');
+  renderPanel(state);
+  updateTurnTimer();
   updateTabTitleFlash();
+}
 
-  if (gameState.phase === Game.Phase.GAME_OVER) {
-    stopTitleFlash();
-    const didWin = gameState.winner === myPlayer;
-    UI.playSound(didWin ? 'win' : 'lose');
-    UI.haptic(didWin ? 'win' : 'move');
-    const loserPlayer = gameState.winner === 'host' ? 'guest' : 'host';
-    const highlights = Stats.matchHighlights(gameState.log);
-    const stats = {
-      durationMs: (gameState.endedAt || Date.now()) - gameState.startedAt,
-      turns: gameState.stats.turns,
-      myCardsPlayed: gameState.stats.cardsPlayed[myPlayer],
-      oppCardsPlayed: gameState.stats.cardsPlayed[oppPlayer],
-      winnerPlayer: gameState.winner,
-      loserPlayer,
-      loserName: gameState.players[loserPlayer].name,
-      winnerTokens: gameState.players[gameState.winner].tokens,
-      loserTokens: gameState.players[loserPlayer].tokens,
-      longestSlide: highlights.longestSlide,
-      longestClimb: highlights.longestClimb,
-      trapsSprungTotal: highlights.trapsSprungTotal,
-    };
-    UI.showGameOver(didWin, gameState.players[myPlayer].name, gameState.players[gameState.winner].name, stats);
-    clearSession();
-    if (didWin) UI.spawnConfetti();
-    if (!matchStatsRecorded) {
-      matchStatsRecorded = true;
-      Stats.recordMatchResult(gameState, gameState.players[myPlayer].name, didWin, vsComputer);
+// 1 when somebody has a pawn home or in the last stretch, 2 when their very
+// next roll could win it.
+function tensionLevel(state) {
+  return Math.max(...['host', 'guest'].map((p) => {
+    const [low, high] = state.players[p].tokens.slice().sort((a, b) => a - b);
+    if (high === BoardData.LAST_SQUARE && low >= 88) return 2;
+    return high >= 90 ? 1 : 0;
+  }));
+}
+
+function playableCards(state) {
+  if (!isMyTurn()) return [];
+  if (state.phase === Game.Phase.ROLLING) return [Game.CARD_TYPES.TRAP, Game.CARD_TYPES.SWAP];
+  return Game.canPlayDoubleMove(state, myPlayer) ? [Game.CARD_TYPES.DOUBLE_MOVE] : [];
+}
+
+// ---------------------------------------------------------------- the choice panel
+function choicePreviews(state) {
+  return Game.legalMoves(state, myPlayer)
+    .map((m) => Game.previewMove(state, myPlayer, m.tokenIndex, m.dieIndex))
+    .sort((a, b) => a.tokenIndex - b.tokenIndex || a.dieIndex - b.dieIndex);
+}
+
+function renderPanel(state) {
+  UI.clearChoices();
+  UI.highlightTokens([]);
+  const coach = tutorial ? tutorial.coachText(state) : null;
+  const say = (text) => ({ prompt: coach || text, coach: !!coach });
+  // Handlers act on the state they were drawn for; a stale tap does nothing.
+  const act = (makeEvent) => () => { if (state === gameState) applyAndBroadcast(makeEvent()); };
+  const glyph = (n) => `<span class="die-glyph">${Icon.diceFace(n)}</span>`;
+
+  if (!isMyTurn()) {
+    const options = tutorial && tutorial.needsAck(state)
+      ? [{ html: '<b>Got it</b>', cls: 'option-next', onPick: () => { tutorial.acknowledge(state); renderPanel(state); maybeRunComputerTurn(); } }]
+      : [];
+    UI.showPanel({ ...say('Watch the dice: whatever they don’t use comes to you.'), options });
+    return;
+  }
+
+  if (state.phase === Game.Phase.ROLLING) {
+    if (cardMode === 'trap') {
+      UI.showPanel({ prompt: 'Tap a square to hide your trap. They’ll only see a strip of six.', cancel: cancelCardMode });
+    } else if (cardMode === 'swap') {
+      UI.showPanel({ prompt: 'Trade places. This uses your whole turn.', options: swapOptions(state, act), cancel: cancelCardMode });
+    } else {
+      UI.showPanel(say(state.passedDie ? `You’ve been handed a ${glyph(state.passedDie)}. Roll one more.` : 'Roll two dice, then use one of them.'));
     }
+    return;
+  }
+
+  if (state.phase === Game.Phase.CHOOSE_TOKEN) {
+    const previews = choicePreviews(state)
+      .map((p) => ({ ...p, disabled: !!tutorial && !tutorial.isAllowed(state, p) }));
+    const pick = (i) => act(() => {
+      UI.playSound('move');
+      return Game.prepareMoveEvent(state, myPlayer, previews[i].tokenIndex, previews[i].dieIndex);
+    })();
+    const opponent = state.players[oppPlayer].name;
+    const name = document.createElement('i');
+    name.textContent = opponent;
+    const hint = !state.doubleActive ? `Use one die. The other goes to ${name.innerHTML}.`
+      : state.dice.length > 1 ? 'Both dice are yours. Pick your first move.' : 'Now use the other die.';
+    const options = previews.map((p, i) => UI.moveOption(p, myPlayer, i, () => pick(i)));
+    if (Game.canPlayDoubleMove(state, myPlayer)) {
+      options.push({ cls: 'option-double', html: `<span class="option-main">${Icon.fastForward}<b>Play Double: use both dice</b></span>`, onPick: act(() => Game.prepareDoubleMoveEvent(state, myPlayer)) });
+    }
+    UI.showPanel({ ...say(hint), options });
+    UI.showChoices(previews, myPlayer, pick);
+    return;
+  }
+
+  if (state.phase === Game.Phase.SHIELD_DECISION) {
+    const { tokenIndex, tailSquare } = state.pending.shieldChoice;
+    const head = state.players[myPlayer].tokens[tokenIndex];
+    UI.showPanel({
+      ...say(`A fang on ${head}! It would drag you down to ${tailSquare}.`),
+      options: [
+        { html: `<span class="option-main">${Icon.shield}<b>Use Shield</b></span><span class="option-desc">Stay on ${head}</span>`, onPick: act(() => Game.prepareShieldDecisionEvent(state, myPlayer, true)) },
+        { html: `<span class="option-main">${Icon.fang}<b>Take the bite</b></span><span class="option-desc">Slide to ${tailSquare}, keep the card</span>`, onPick: act(() => Game.prepareShieldDecisionEvent(state, myPlayer, false)) },
+      ],
+    });
+    return;
+  }
+
+  if (state.phase === Game.Phase.CARD_CHOICE) {
+    const { options } = state.pending.cardChoice;
+    UI.showPanel({
+      ...say(options.length > 2 ? 'You’re well behind, so you get to pick from three.' : 'Pick a card to keep.'),
+      options: options.map((type, i) => UI.cardOption(type, act(() => Game.prepareCardChoiceEvent(state, myPlayer, i)))),
+    });
   }
 }
 
-function onTokenTap(player, tokenIndex, auto = false) {
-  if (player !== myPlayer || !isMyTurn() || gameState.phase !== Game.Phase.CHOOSE_TOKEN) return;
-  const event = Game.prepareChooseTokenEvent(gameState, myPlayer, tokenIndex, auto);
-  UI.playSound('move');
-  UI.haptic('move');
-  applyAndMaybeBroadcast(event, true);
+function swapOptions(state, act) {
+  const mine = state.players[myPlayer].tokens;
+  const theirs = state.players[oppPlayer].tokens;
+  const options = [];
+  mine.forEach((myPos, i) => theirs.forEach((oppPos, j) => {
+    if (myPos === oppPos || !Game.isTokenSwappable(myPos) || !Game.isTokenSwappable(oppPos)) return;
+    options.push(UI.swapOption(
+      myPlayer, oppPlayer, i, j, myPos, oppPos,
+      () => { cardMode = null; act(() => Game.prepareSwapEvent(state, myPlayer, i, j))(); },
+      (on) => UI.highlightTokens(on ? [[myPlayer, i], [oppPlayer, j]] : []),
+    ));
+  }));
+  return options;
 }
 
-function onPlayCard(cardType, _cardIdx) {
-  if (!isMyTurn()) return;
+// ---------------------------------------------------------------- input
+function onRollClick() {
+  if (cardMode || !isMyTurn() || gameState.phase !== Game.Phase.ROLLING) return;
+  applyAndBroadcast(rollEvent(myPlayer));
+}
 
-  if (cardType === Game.CARD_TYPES.SWAP) {
-    if (gameState.phase !== Game.Phase.ROLLING) return;
-    UI.showSwapOverlay(
-      myPlayer,
-      oppPlayer,
-      gameState.players[myPlayer].tokens,
-      gameState.players[oppPlayer].tokens,
-      () => {},
-      (myIdx, oppIdx) => {
-        const event = Game.prepareSwapEvent(gameState, myPlayer, myIdx, oppIdx);
-        UI.playSound('card');
-        UI.haptic('card');
-        applyAndMaybeBroadcast(event, true);
+function onPlayCard(cardType) {
+  if (!playableCards(gameState).includes(cardType)) {
+    UI.flashEventToast(UI.CARD_HINTS[cardType]);
+    return;
+  }
+  UI.playSound('click');
+  if (cardType === Game.CARD_TYPES.DOUBLE_MOVE) applyAndBroadcast(Game.prepareDoubleMoveEvent(gameState, myPlayer));
+  else setCardMode(cardType === Game.CARD_TYPES.TRAP ? 'trap' : 'swap');
+}
+
+function setCardMode(mode) {
+  cardMode = mode;
+  UI.exitTrapPlacementMode();
+  if (!mode) return;
+  if (mode === 'trap') {
+    const state = gameState;
+    UI.enterTrapPlacementMode(
+      (square) => Game.isTrapPlaceable(state, square),
+      (square) => {
+        if (state !== gameState) return;
+        setCardMode(null);
+        applyAndBroadcast(Game.prepareTrapEvent(state, myPlayer, square));
       },
     );
-    return;
   }
-
-  if (cardType === Game.CARD_TYPES.DOUBLE_MOVE) {
-    if (gameState.phase !== Game.Phase.CHOOSE_TOKEN) {
-      UI.flashEventToast('Double Move: roll first, then pick it from the roll popup', Icon.fastForward);
-      return;
-    }
-    playDoubleMove();
-    return;
-  }
-
-  if (cardType === Game.CARD_TYPES.SHIELD) {
-    UI.flashEventToast('Shield activates automatically when a snake bites you', Icon.shield);
-    return;
-  }
-
-  if (cardType === Game.CARD_TYPES.TRAP) {
-    if (gameState.phase !== Game.Phase.ROLLING) {
-      UI.flashEventToast('Trap: play it instead of rolling, at the start of your turn', Icon.trap);
-      return;
-    }
-    startTrapPlacement();
-    return;
-  }
-}
-
-function startTrapPlacement() {
-  if (!isMyTurn() || gameState.phase !== Game.Phase.ROLLING) return;
-  trapPlacementActive = true;
-  // The 30s roll timer is wall-clock based and keeps ticking regardless of
-  // local UI state — without pausing it here, a placement that takes a
-  // while can get auto-forfeited out from under the player while the board
-  // squares are still sitting there clickable. cancelTrapPlacement()'s
-  // renderGame() call restarts it fresh via updateRollTimer().
-  stopRollTimer();
-  UI.setRollButtonEnabled(false, 'Placing trap…');
-  UI.enterTrapPlacementMode(
-    (square) => Game.isTrapPlaceable(gameState, square),
-    (square) => {
-      stopChoiceTimer();
-      trapPlacementActive = false;
-      UI.exitTrapPlacementMode();
-      const event = Game.prepareTrapEvent(gameState, myPlayer, square);
-      UI.playSound('card');
-      UI.haptic('card');
-      applyAndMaybeBroadcast(event, true);
-    },
-  );
-  updateChoiceTimer();
-}
-
-function cancelTrapPlacement() {
-  stopChoiceTimer();
-  trapPlacementActive = false;
-  UI.exitTrapPlacementMode();
   renderGame();
 }
 
-function playDoubleMove(auto = false) {
-  if (!isMyTurn() || gameState.phase !== Game.Phase.CHOOSE_TOKEN) return;
-  const event = Game.prepareDoubleMoveEvent(gameState, myPlayer, auto);
-  UI.playSound('card');
-  UI.haptic('card');
-  applyAndMaybeBroadcast(event, true);
+function cancelCardMode() {
+  setCardMode(null);
+  renderGame();
 }
 
-let rollInProgress = false;
-function onRollClick() {
-  if (rollInProgress || trapPlacementActive || !isMyTurn() || gameState.phase !== Game.Phase.ROLLING) return;
-  rollInProgress = true;
-  stopRollTimer(); // clicking Roll counts even if the animation runs past the deadline
-  UI.setRollButtonEnabled(false, 'Rolling…');
-  UI.openDiceModal();
-  const event = Game.prepareRollEvent(gameState, myPlayer);
-  UI.animateDiceModal(event.value, () => {
-    rollInProgress = false;
-    UI.playSound('roll');
-    UI.haptic('roll');
-    applyAndMaybeBroadcast(event, true);
+// ---------------------------------------------------------------- end of match
+function finishMatch(state) {
+  stopTitleFlash();
+  stopTurnTimer();
+  if (matchStatsRecorded) return; // already showing the result
+  matchStatsRecorded = true;
+  UI.setMusicTension(0);
+  UI.renderLog(state);
+  const didWin = state.winner === myPlayer;
+  UI.playSound(didWin ? 'win' : 'lose');
+  UI.haptic(didWin ? 'win' : 'move');
+  const loserPlayer = Game.otherPlayer(state.winner);
+  UI.showGameOver(didWin, state.players[myPlayer].name, state.players[state.winner].name, {
+    durationMs: (state.endedAt || Date.now()) - state.startedAt,
+    turns: state.stats.turns + 1, // the winning move ends the match mid-turn
+    myCardsPlayed: state.stats.cardsPlayed[myPlayer],
+    oppCardsPlayed: state.stats.cardsPlayed[oppPlayer],
+    winnerPlayer: state.winner,
+    loserPlayer,
+    loserName: state.players[loserPlayer].name,
+    winnerTokens: state.players[state.winner].tokens,
+    loserTokens: state.players[loserPlayer].tokens,
+    ...Stats.matchHighlights(state.log),
   });
+  clearSession();
+  if (didWin) UI.spawnConfetti();
+  Stats.recordMatchResult(state, state.players[myPlayer].name, didWin, vsComputer);
 }
 
-// A real pause: freezes our own roll/choice timers and the AI (for
-// vs-computer) instead of just showing a menu while the clock keeps
-// ticking underneath it. In a P2P match, the opponent is told so their
-// client can block interaction too — otherwise pausing would just make us
-// silently miss our own timer and auto-forfeit.
+// A real pause: freezes the clock and the computer. In a P2P match the
+// opponent is told, so their side waits too.
 function pauseGame() {
   isPaused = true;
-  stopRollTimer();
-  stopChoiceTimer();
+  stopTurnTimer();
   stopTitleFlash();
   clearTimeout(computerActionTimer);
+  UI.setMusicPlaying(false);
   if (!vsComputer) send({ type: 'PAUSE' });
   UI.showScreen('screen-pause');
 }
@@ -1072,21 +902,44 @@ function pauseGame() {
 function resumeGame() {
   isPaused = false;
   if (!vsComputer) send({ type: 'RESUME' });
+  UI.setMusicPlaying(true);
   UI.showScreen('screen-game');
-  renderGame();
-  if (vsComputer) maybeRunComputerTurn();
+  // Anything still animating will hand the controls back itself.
+  animationChain.then(() => {
+    if (isPaused || !gameState) return;
+    renderGame();
+    maybeRunComputerTurn();
+  });
 }
 
-function quitGame() {
-  const message = vsComputer
-    ? 'Quit this match?'
-    : 'Quit this match? Your opponent will see you as disconnected.';
-  UI.showConfirm(message, abandonMatch);
-}
-
-// ---------------------------------------------------------------- generic DOM helpers
+// ---------------------------------------------------------------- menu
 function el(id) {
   return document.getElementById(id);
+}
+
+let setupMode = 'computer';
+
+function showMenu() {
+  UI.applyScenery(Settings.getBoardId());
+  UI.setMusicMood(Settings.getBoardId());
+  UI.setMusicTension(0);
+  UI.setMusicPlaying(!document.hidden);
+  renderMenuStats();
+  // First visit: point at the guided match. Afterwards it steps back.
+  const isNew = !Settings.isTutorialDone() && Stats.getStats().gamesPlayed === 0;
+  el('btn-learn').classList.toggle('is-new', isNew);
+  UI.showScreen('screen-menu');
+}
+
+function openSetup(mode) {
+  setupMode = mode;
+  UI.renderSetup(mode);
+  UI.showScreen('screen-setup');
+}
+
+function startTutorial() {
+  Settings.setTutorialDone();
+  startComputerGame({ guided: true });
 }
 
 function renderIdentityChip() {
@@ -1099,83 +952,62 @@ function renderMenuStats() {
   UI.renderMenuStats(Stats.getStats());
 }
 
-function bindMenu() {
-  el('btn-host').addEventListener('click', hostGame);
-  el('btn-join').addEventListener('click', () => UI.showScreen('screen-join-enter'));
-  el('btn-vs-computer').addEventListener('click', startComputerGame);
-  el('btn-stats').addEventListener('click', () => { renderMenuStats(); UI.openStatsModal(); });
-  el('btn-stats-close').addEventListener('click', UI.closeStatsModal);
-  // Settings no longer has its own bottom-row button — the identity chip
-  // (name + gear icon) is the single entry point, since it already opened
-  // Settings and a separate button was a redundant second way in.
-  el('btn-menu-identity').addEventListener('click', () => UI.openSettingsModal(false));
-  el('btn-howtoplay').addEventListener('click', UI.openHowToPlay);
-  el('btn-howtoplay-close').addEventListener('click', UI.closeHowToPlay);
-  el('btn-about').addEventListener('click', UI.openAboutModal);
-  el('btn-about-close').addEventListener('click', UI.closeAboutModal);
+function onClick(id, handler) {
+  el(id).addEventListener('click', handler);
+}
 
-  el('btn-cancel-host').addEventListener('click', () => {
+function bindMenu() {
+  onClick('btn-vs-computer', () => openSetup('computer'));
+  onClick('btn-host', () => openSetup('host'));
+  onClick('btn-join', () => UI.showScreen('screen-join-enter'));
+  onClick('btn-learn', startTutorial);
+  onClick('btn-setup-start', () => (setupMode === 'host' ? hostGame() : startComputerGame()));
+  onClick('btn-setup-back', showMenu);
+  onClick('btn-stats', () => { renderMenuStats(); UI.openStatsModal(); });
+  onClick('btn-stats-close', UI.closeStatsModal);
+  onClick('btn-menu-identity', UI.openSettingsModal);
+  onClick('btn-howtoplay-close', UI.closeHowToPlay);
+  onClick('btn-about', UI.openAboutModal);
+  onClick('btn-about-close', UI.closeAboutModal);
+
+  const cancelConnection = () => {
     resetNetwork();
     clearSession();
-    UI.showScreen('screen-menu'); renderMenuStats();
-  });
+    showMenu();
+  };
+  onClick('btn-cancel-host', cancelConnection);
+  onClick('btn-cancel-connecting', cancelConnection);
 
   const codeInput = el('join-code-input');
   codeInput.addEventListener('input', () => {
     codeInput.value = normalizeRoomCode(codeInput.value).slice(0, 5);
   });
-  el('btn-join-submit').addEventListener('click', () => joinGame(codeInput.value));
-  el('btn-cancel-join').addEventListener('click', () => UI.showScreen('screen-menu'));
-
-  el('btn-cancel-connecting').addEventListener('click', () => {
-    resetNetwork();
-    clearSession();
-    UI.showScreen('screen-menu'); renderMenuStats();
-  });
-
-  el('btn-join-retry').addEventListener('click', () => UI.showScreen('screen-join-enter'));
-  el('btn-join-timeout-back').addEventListener('click', () => UI.showScreen('screen-menu'));
+  onClick('btn-join-submit', () => joinGame(codeInput.value));
+  onClick('btn-cancel-join', showMenu);
+  onClick('btn-join-retry', () => UI.showScreen('screen-join-enter'));
+  onClick('btn-join-timeout-back', showMenu);
 }
 
 function bindGameScreen() {
-  el('btn-roll').addEventListener('click', onRollClick);
-  el('btn-pause').addEventListener('click', pauseGame);
-  el('btn-resume').addEventListener('click', resumeGame);
-  el('btn-pause-settings').addEventListener('click', () => UI.openSettingsModal(true));
-  el('btn-abandon').addEventListener('click', () => {
-    UI.showConfirm('Leave this match?', abandonMatch);
-  });
-  el('btn-quit').addEventListener('click', quitGame);
-  el('btn-howtoplay-ingame').addEventListener('click', UI.openHowToPlay);
-  el('btn-log').addEventListener('click', UI.openLogModal);
-  el('btn-log-close').addEventListener('click', UI.closeLogModal);
-  el('btn-game-over-log').addEventListener('click', UI.openLogModal);
-  el('btn-rematch').addEventListener('click', startRematch);
-  el('btn-trap-cancel').addEventListener('click', cancelTrapPlacement);
-  el('btn-back-to-menu').addEventListener('click', () => {
-    clearTimeout(computerActionTimer);
-    stopGameTimer();
-    stopRollTimer();
-    stopChoiceTimer();
-    stopTitleFlash();
-    UI.exitTrapPlacementMode();
-    trapPlacementActive = false;
-    opponentWasDisconnected = false;
-    isRejoining = false;
-    isPaused = false;
-    remoteOpponentPaused = false;
-    UI.hideOpponentPausedOverlay();
-    resetNetwork();
-    gameState = null;
-    vsComputer = false;
-    clearSession();
-    UI.showScreen('screen-menu'); renderMenuStats();
-  });
+  onClick('btn-roll', onRollClick);
+  onClick('btn-pause', pauseGame);
+  onClick('btn-resume', resumeGame);
+  onClick('btn-pause-rules', UI.openHowToPlay);
+  onClick('btn-pause-log', UI.openLogModal);
+  onClick('btn-pause-settings', UI.openSettingsModal);
+  onClick('btn-abandon', () => UI.showConfirm(
+    vsComputer ? 'Leave this match?' : 'Leave this match? Your opponent will see you as disconnected.',
+    abandonMatch,
+  ));
+  onClick('btn-log-close', UI.closeLogModal);
+  onClick('btn-game-over-log', UI.openLogModal);
+  onClick('btn-rematch', startRematch);
+  onClick('btn-back-to-menu', leaveMatch);
 }
 
 function bindSettingsModal() {
   UI.bindSettingsInputs();
-  el('btn-settings-close').addEventListener('click', UI.closeSettingsModal);
+  onClick('btn-settings-close', UI.closeSettingsModal);
   Settings.onChange(renderIdentityChip);
 }
 
@@ -1183,18 +1015,22 @@ function bindSettingsModal() {
 function boot() {
   UI.applyTheme();
   UI.initStaticIcons();
+  UI.renderMenuHero();
+  UI.initDice();
   UI.initBoard();
+  renderedBoardId = BoardData.getBoardId();
   bindMenu();
   bindGameScreen();
   bindSettingsModal();
   renderIdentityChip();
+  // Audio may only start from a user gesture, so the first tap switches it on.
+  document.addEventListener('pointerdown', UI.unlockAudio, { once: true });
+  document.addEventListener('click', (e) => {
+    if (e.target.closest('.btn, .board-option, .segmented button')) UI.playSound('click');
+  });
 
-  const session = loadSession();
-  if (session) {
-    attemptAutoRejoin();
-  } else {
-    UI.showScreen('screen-menu'); renderMenuStats();
-  }
+  showMenu();
+  if (loadSession()) attemptAutoRejoin();
 }
 
 document.addEventListener('DOMContentLoaded', boot);

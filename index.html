@@ -27,73 +27,46 @@
       </linearGradient>
     </defs>
   </svg>
+  <div id="scene" aria-hidden="true"></div>
   <div id="app-root">
 
     <!-- ===================== MAIN MENU ===================== -->
     <section id="screen-menu" class="screen active">
-      <div class="panel menu-panel">
-        <h1 class="title">Ladders &amp; Fangs</h1>
-        <!-- Idle main-menu preview: a small 4x4 slice of the real board (numbered
-             like the real one), looping the green token through a
-             walk -> ladder climb -> walk -> snake bite -> reset cycle, bumping
-             the resting orange token off its square along the way. A second
-             ladder + snake sit elsewhere purely as static decoration (not
-             part of the animated path) so the board reads as full/balanced
-             without doubling the animation complexity. -->
-        <div class="menu-board-preview" aria-hidden="true">
-          <div class="mbp-frame">
-            <div class="mbp-grid">
-              <div class="mbp-numbers">
-                <span>16</span><span>15</span><span>14</span><span>13</span>
-                <span>9</span><span>10</span><span>11</span><span>12</span>
-                <span>8</span><span>7</span><span>6</span><span>5</span>
-                <span>1</span><span>2</span><span>3</span><span>4</span>
-              </div>
-              <!-- Ladder 2->11 (diagonal): drawn horizontally in its own viewBox,
-                   then rotated in CSS to point from square 2 to square 11. -->
-              <svg class="mbp-ladder mbp-ladder-active" viewBox="0 0 140 20" preserveAspectRatio="none">
-                <path d="M2 3h136M2 17h136" stroke="var(--ladder-color)" stroke-width="2.6" stroke-linecap="round"/>
-                <path d="M18 3v14M46 3v14M74 3v14M102 3v14M130 3v14" stroke="var(--ladder-color)" stroke-width="2.2" stroke-linecap="round"/>
-              </svg>
-              <!-- Ladder 3->5 (diagonal), static decoration only. -->
-              <svg class="mbp-ladder mbp-ladder-static" viewBox="0 0 88 20" preserveAspectRatio="none">
-                <path d="M2 3h84M2 17h84" stroke="var(--ladder-color)" stroke-width="2.6" stroke-linecap="round"/>
-                <path d="M12 3v14M32 3v14M52 3v14M72 3v14" stroke="var(--ladder-color)" stroke-width="2.2" stroke-linecap="round"/>
-              </svg>
-              <svg class="mbp-snake" viewBox="0 0 100 100" preserveAspectRatio="none">
-                <!-- Snake 13->8 (in play). -->
-                <path d="M87.5 12.5 C 64 21, 54 30, 49 41 C 41 56, 24 55, 12.5 62.5" fill="none" stroke="var(--snake-color)" stroke-width="4.4" stroke-linecap="round"/>
-                <circle cx="87.5" cy="12.5" r="4.6" fill="var(--snake-color)"/>
-                <circle cx="85.5" cy="10.6" r="1.1" fill="#fff8ec"/>
-                <!-- Snake 15->9, static decoration only. -->
-                <path d="M37.5 12.5 C 22 19, 24 30, 12.5 37.5" fill="none" stroke="var(--snake-color)" stroke-width="3.2" stroke-linecap="round" opacity="0.85"/>
-                <circle cx="37.5" cy="12.5" r="3.4" fill="var(--snake-color)" opacity="0.85"/>
-                <circle cx="35.7" cy="10.9" r="0.8" fill="#fff8ec" opacity="0.85"/>
-              </svg>
-              <div class="mbp-token mbp-token-guest"></div>
-              <div class="mbp-token mbp-token-host"></div>
-            </div>
-          </div>
+      <div class="menu">
+        <div class="menu-logo">
+          <div id="menu-hero"></div>
+          <h1 class="title">Ladders <span>&amp;</span> Fangs</h1>
+          <p class="subtitle">Two dice. One for you, one for them.</p>
         </div>
-        <p class="subtitle">A strategy twist on Snakes &amp; Ladders</p>
-        <button id="btn-menu-identity" class="identity-chip" type="button" aria-label="Open settings">
-          <span class="identity-avatar" id="menu-identity-avatar">P</span>
-          <span class="identity-text">
-            <span class="identity-label">Playing as</span>
+        <button id="btn-vs-computer" class="btn btn-primary btn-large" type="button"><span data-icon="computer"></span>Play vs Computer</button>
+        <div class="menu-friend">
+          <span>With a friend</span>
+          <button id="btn-host" class="btn btn-secondary" type="button"><span data-icon="dice"></span>Host</button>
+          <button id="btn-join" class="btn btn-secondary" type="button"><span data-icon="link"></span>Join</button>
+        </div>
+        <button id="btn-learn" class="btn btn-secondary btn-learn" type="button"><span data-icon="help"></span><span>Learn to play<small>A guided first match, about 2 minutes</small></span></button>
+        <div class="menu-bottom">
+          <button id="btn-menu-identity" class="identity-chip" type="button" aria-label="Open settings">
+            <span class="identity-avatar" id="menu-identity-avatar">P</span>
             <span class="identity-name" id="menu-identity-name">Player</span>
-          </span>
-          <span class="identity-edit" data-icon="gear"></span>
-        </button>
-        <button id="btn-host" class="btn btn-primary btn-menu" type="button"><span class="btn-menu-icon" data-icon="dice"></span>Host a Game</button>
-        <div class="menu-row-2">
-          <button id="btn-join" class="btn btn-secondary btn-menu-compact" type="button"><span class="btn-menu-icon" data-icon="link"></span>Join a Game</button>
-          <button id="btn-vs-computer" class="btn btn-secondary btn-menu-compact" type="button"><span class="btn-menu-icon" data-icon="computer"></span>Play vs Computer</button>
+            <span class="identity-edit" data-icon="gear"></span>
+          </button>
+          <button id="btn-stats" class="icon-btn" type="button" aria-label="Stats" title="Stats"><span data-icon="trophy"></span></button>
+          <button id="btn-about" class="icon-btn" type="button" aria-label="About" title="About"><span data-icon="info"></span></button>
         </div>
-        <div class="menu-row-3">
-          <button id="btn-stats" class="btn btn-ghost btn-menu-compact" type="button"><span class="btn-menu-icon" data-icon="trophy"></span>Stats</button>
-          <button id="btn-howtoplay" class="btn btn-ghost btn-menu-compact" type="button"><span class="btn-menu-icon" data-icon="help"></span>How to Play</button>
-          <button id="btn-about" class="btn btn-ghost btn-menu-compact" type="button"><span class="btn-menu-icon" data-icon="info"></span>About</button>
+      </div>
+    </section>
+
+    <!-- ===================== MATCH SETUP ===================== -->
+    <section id="screen-setup" class="screen">
+      <div class="panel setup-panel">
+        <h2 id="setup-title">Play vs Computer</h2>
+        <div id="setup-boards" class="setup-boards" role="group" aria-label="Board"></div>
+        <div id="setup-difficulty">
+          <div id="setup-levels" class="segmented" role="group" aria-label="Difficulty"></div>
         </div>
+        <button id="btn-setup-start" class="btn btn-primary btn-large" type="button">Start match</button>
+        <button id="btn-setup-back" class="btn btn-ghost" type="button">Back</button>
       </div>
     </section>
 
@@ -143,117 +116,41 @@
     <section id="screen-game" class="screen">
       <div class="game-layout" id="game-layout">
         <header class="game-header">
-          <button id="btn-pause" class="icon-btn" type="button" aria-label="Menu"><span data-icon="hamburger"></span></button>
-          <div class="turn-indicator" id="turn-indicator">—</div>
-          <div class="game-stats" id="game-stats">
-            <span class="game-stat"><span class="game-stat-icon" data-icon="refresh"></span><span id="stat-turn">Turn 1</span></span>
-            <span class="game-stat"><span class="game-stat-icon" data-icon="stopwatch"></span><span id="stat-time">0:00</span></span>
+          <div class="top-row">
+            <button id="btn-pause" class="icon-btn" type="button" aria-label="Pause menu"><span data-icon="hamburger"></span></button>
+            <div class="turn-indicator" id="turn-indicator">—</div>
+            <div class="game-stats"><span id="stat-turn">Turn 1</span><span id="stat-time">0:00</span></div>
           </div>
           <div class="players-strip">
-            <div class="player-chip" id="chip-me">
-              <span class="chip-name" id="chip-me-name">You</span>
-              <span class="chip-cards" id="chip-me-cards"></span>
-            </div>
-            <div class="player-chip" id="chip-opp">
-              <span class="chip-name" id="chip-opp-name">Opponent</span>
-              <span class="chip-cards" id="chip-opp-cards"></span>
-            </div>
+            <div class="player-chip" id="chip-me"></div>
+            <div class="player-chip" id="chip-opp"></div>
           </div>
         </header>
 
         <div class="board-wrap">
-          <div id="board" class="board" role="grid" aria-label="Game board"></div>
+          <div id="board" class="board" role="group" aria-label="Game board"></div>
         </div>
 
         <footer class="game-footer">
-          <div id="token-leaderboard" class="token-leaderboard" aria-label="Token positions"></div>
+          <div class="panel-area">
+            <div id="turn-timer" class="turn-timer hidden"><i></i><span></span></div>
+            <p id="panel-prompt" class="panel-prompt" aria-live="polite"></p>
+            <div id="panel-options" class="panel-options"></div>
+            <button id="btn-panel-cancel" class="btn btn-ghost hidden" type="button">Cancel</button>
+          </div>
           <div class="controls-row">
             <div id="card-hand" class="card-hand" aria-label="Your cards">
-              <div class="card-slot" data-slot="0"></div>
-              <div class="card-slot" data-slot="1"></div>
+              <button class="card-slot" type="button"></button>
+              <button class="card-slot" type="button"></button>
             </div>
-
-            <div class="roll-wrap">
-              <svg class="roll-ring" viewBox="0 0 120 90" aria-hidden="true">
-                <rect class="roll-ring-track" x="4" y="4" width="112" height="82" rx="22" ry="22"></rect>
-                <rect id="roll-ring-progress" class="roll-ring-progress" x="4" y="4" width="112" height="82" rx="22" ry="22"></rect>
-              </svg>
-              <button id="btn-roll" class="btn btn-primary die-btn" type="button">
-                <span id="die-face" data-icon="dice"></span>
-                <span id="die-label">Roll</span>
-              </button>
-            </div>
-
-            <div class="icon-actions">
-              <button id="btn-howtoplay-ingame" class="icon-btn" type="button" aria-label="How to play"><span data-icon="help"></span></button>
-              <button id="btn-log" class="icon-btn" type="button" aria-label="Event log"><span data-icon="scroll"></span></button>
-              <button id="btn-quit" class="icon-btn icon-btn-danger" type="button" aria-label="Quit game"><span data-icon="close"></span></button>
-            </div>
+            <div id="dice-tray" class="dice-tray"></div>
+            <button id="btn-roll" class="btn btn-primary btn-roll" type="button">Roll</button>
           </div>
         </footer>
       </div>
 
-      <!-- trap placement prompt (shown while choosing a square for the Trap card) -->
-      <div id="trap-prompt" class="trap-prompt hidden">
-        <span class="trap-prompt-label"><span class="inline-icon" data-icon="trap"></span> Choose a square for your trap</span>
-        <div class="trap-prompt-actions">
-          <div id="trap-prompt-timer" class="modal-timer hidden"></div>
-          <button id="btn-trap-cancel" class="btn btn-ghost" type="button">Cancel</button>
-        </div>
-      </div>
-
-      <!-- centered dice roll / token choice modal -->
-      <div id="dice-modal" class="overlay hidden">
-        <div class="overlay-panel dice-modal-panel">
-          <div id="dice-modal-face" class="dice-modal-face"></div>
-          <div id="dice-modal-result" class="dice-modal-result"></div>
-          <div id="dice-modal-tokens" class="dice-modal-tokens hidden"></div>
-          <div id="dice-modal-timer" class="modal-timer hidden"></div>
-        </div>
-      </div>
-
       <!-- large transient event toast -->
       <div id="event-toast" class="event-toast"></div>
-
-      <!-- shield decision prompt -->
-      <div id="shield-overlay" class="overlay hidden">
-        <div class="overlay-panel">
-          <p><span data-icon="snake"></span> Your token landed on a fang! Use your Shield?</p>
-          <div class="overlay-actions">
-            <button id="btn-shield-yes" class="btn btn-primary" type="button"><span class="shield-icon-slot"></span>Use Shield</button>
-            <button id="btn-shield-no" class="btn btn-secondary" type="button"><span data-icon="fang"></span> Take the Bite</button>
-          </div>
-          <div id="shield-modal-timer" class="modal-timer hidden"></div>
-        </div>
-      </div>
-
-      <!-- comeback: trailing player chooses between two drawn cards -->
-      <div id="card-choice-overlay" class="overlay hidden">
-        <div class="overlay-panel">
-          <p><span data-icon="card"></span> You're trailing — choose a card!</p>
-          <div id="card-choice-buttons" class="overlay-actions"></div>
-          <div id="card-choice-timer" class="modal-timer hidden"></div>
-        </div>
-      </div>
-
-      <!-- card draw reveal -->
-      <div id="card-reveal" class="overlay hidden">
-        <div class="card-reveal-scene">
-          <div class="card-reveal-flipper" id="card-reveal-flipper">
-            <div class="card-reveal-face card-reveal-back" data-icon="card"></div>
-            <div class="card-reveal-face card-reveal-front" id="card-reveal-front"></div>
-          </div>
-        </div>
-      </div>
-
-      <!-- swap card target picker -->
-      <div id="swap-overlay" class="overlay hidden">
-        <div class="overlay-panel">
-          <h2><span data-icon="swap"></span> Swap Tokens</h2>
-          <div id="swap-choice-buttons" class="swap-choice-buttons"></div>
-          <button id="btn-swap-cancel" class="btn btn-ghost" type="button">Cancel</button>
-        </div>
-      </div>
     </section>
 
     <!-- ===================== PAUSE MENU ===================== -->
@@ -261,6 +158,8 @@
       <div class="panel">
         <h2>Paused</h2>
         <button id="btn-resume" class="btn btn-primary" type="button">Resume</button>
+        <button id="btn-pause-rules" class="btn btn-secondary" type="button"><span data-icon="help"></span> Rules</button>
+        <button id="btn-pause-log" class="btn btn-secondary" type="button"><span data-icon="scroll"></span> Event log</button>
         <button id="btn-pause-settings" class="btn btn-secondary" type="button"><span data-icon="gear"></span> Settings</button>
         <button id="btn-abandon" class="btn btn-danger" type="button">Leave Match</button>
       </div>
@@ -305,26 +204,17 @@
           <input id="settings-sound" type="checkbox" />
         </label>
         <label class="settings-row">
-          <span class="settings-row-label"><span class="settings-icon" data-icon="speaker"></span>Volume</span>
+          <span class="settings-row-label"><span class="settings-icon" data-icon="speaker"></span>Effects</span>
           <input id="settings-volume" type="range" min="0" max="100" step="5" />
+        </label>
+        <label class="settings-row">
+          <span class="settings-row-label"><span class="settings-icon" data-icon="music"></span>Music</span>
+          <input id="settings-music" type="range" min="0" max="100" step="5" />
         </label>
         <label class="settings-row toggle-row">
           <span class="settings-row-label"><span class="settings-icon" data-icon="vibrate"></span>Haptics</span>
           <input id="settings-haptics" type="checkbox" />
         </label>
-        <div id="settings-board-row" class="settings-row">
-          <span class="settings-row-label"><span class="settings-icon" data-icon="ladder"></span>Board</span>
-          <select id="settings-board"></select>
-        </div>
-        <p id="settings-board-hint" class="settings-hint">Changes the ladder/snake layout used for your next match.</p>
-        <div id="settings-ai-difficulty-row" class="settings-row">
-          <span class="settings-row-label"><span class="settings-icon" data-icon="computer"></span>AI Difficulty</span>
-          <select id="settings-ai-difficulty">
-            <option value="easy">Easy</option>
-            <option value="normal">Normal</option>
-            <option value="hard">Hard</option>
-          </select>
-        </div>
         <button id="btn-settings-close" class="btn btn-primary" type="button">Done</button>
       </div>
     </div>
@@ -358,24 +248,18 @@
     <!-- ===================== HOW TO PLAY (modal, overlays any screen) ===================== -->
     <div id="howtoplay-modal" class="overlay hidden">
       <div class="overlay-panel howtoplay-panel">
-        <h2><span data-icon="help"></span> How to Play</h2>
+        <h2><span data-icon="help"></span> Rules</h2>
         <div class="howtoplay-body">
-          <div class="htp-row"><span class="inline-icon" data-icon="trophy"></span><span><strong>Goal:</strong> get both your tokens to square 100 <em>exactly</em> — first there wins.</span></div>
-          <div class="htp-row"><span class="inline-icon" data-icon="dice"></span><span>Roll, then pick <strong>which of your 2 tokens</strong> moves. That choice is the whole game.</span></div>
-          <div class="htp-row"><span class="inline-icon" data-icon="fang"></span><span>Land exactly on an opponent's token to send it home — unless the square is <strong class="hl-safe">safe</strong> (ladder bottoms, snake heads, square 1).</span></div>
-          <div class="htp-row"><span class="inline-icon" data-icon="lock"></span><span>A token on 100 is <strong class="hl-safe">locked in</strong> for good — can't be captured or swapped.</span></div>
-          <div class="htp-row"><span class="inline-icon" data-icon="computer"></span><span>No one to play with? Try <strong>Play vs Computer</strong> from the main menu.</span></div>
-
-          <h3 class="htp-subhead"><span class="inline-icon" data-icon="card"></span>Cards</h3>
-          <p class="htp-hint">Land on a <strong class="hl-card">card square</strong> to draw one (max 2 held):</p>
-          <ul>
-            <li><span class="inline-icon" data-icon="shield"></span> <strong>Shield</strong> — automatic. Cancels a snake bite the instant it happens; doesn't stop traps.</li>
-            <li><span class="inline-icon" data-icon="swap"></span> <strong>Swap</strong> — play instead of rolling: swap one of your tokens with an opponent's.</li>
-            <li><span class="inline-icon" data-icon="fastForward"></span> <strong>Double Move</strong> — appears after you roll: move both tokens by the roll (or one token roll×2, if the other's already locked at 100).</li>
-            <li><span class="inline-icon" data-icon="trap"></span> <strong>Trap</strong> — play instead of rolling, then hide it on an empty square. An opponent landing there rolls the die and is knocked back ×5 squares (5–30) — Shield can't stop it. Stays invisible to them until it springs.</li>
+          <div class="htp-row"><span class="inline-icon" data-icon="trophy"></span><span>Get <strong>both pawns to 100</strong> first. Overshoot and you bounce back.</span></div>
+          <div class="htp-row"><span class="inline-icon" data-icon="dice"></span><span>Use <strong>one of two dice</strong> on either pawn. The other die goes to your opponent.</span></div>
+          <div class="htp-row"><span class="inline-icon" data-icon="fang"></span><span>Land on a rival pawn to send it back to the start. Ladder starts and snake heads are safe.</span></div>
+          <div class="htp-row"><span class="inline-icon" data-icon="card"></span><span>Card squares let you <strong>pick a card</strong>. Hold up to two.</span></div>
+          <ul class="htp-cards">
+            <li><span class="inline-icon" data-icon="shield"></span><span><strong>Shield</strong> Survive a snake bite. You choose when it happens.</span></li>
+            <li><span class="inline-icon" data-icon="swap"></span><span><strong>Swap</strong> Instead of rolling, trade places with a rival pawn.</span></li>
+            <li><span class="inline-icon" data-icon="fastForward"></span><span><strong>Double</strong> After rolling, use both dice and pass none on.</span></li>
+            <li><span class="inline-icon" data-icon="trap"></span><span><strong>Trap</strong> Hide it before you roll. It knocks a rival back 12. They see only a strip of six squares. Shields don’t stop it.</span></li>
           </ul>
-
-          <div class="htp-row"><span class="inline-icon" data-icon="refresh"></span><span><strong>Trailing by 30+ squares?</strong> Card squares draw you two candidates to choose from instead of one at random.</span></div>
         </div>
         <button id="btn-howtoplay-close" class="btn btn-primary" type="button">Got it</button>
       </div>

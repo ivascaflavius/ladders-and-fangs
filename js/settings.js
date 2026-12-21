@@ -13,8 +13,10 @@ const DEFAULTS = {
   hapticsOn: true,
   themeDark: true,
   volume: 80,
+  musicVolume: 40,
   aiDifficulty: 'normal', // 'easy' | 'normal' | 'hard'
   boardId: BoardData.DEFAULT_BOARD_ID,
+  tutorialDone: false,
 };
 
 function randomSuffix() {
@@ -100,6 +102,17 @@ function setVolume(v) {
   persist();
 }
 
+function getMusicVolume() {
+  const v = Number(state.musicVolume);
+  return Number.isFinite(v) ? Math.max(0, Math.min(100, v)) : 40;
+}
+
+function setMusicVolume(v) {
+  const n = Number(v);
+  state.musicVolume = Number.isFinite(n) ? Math.max(0, Math.min(100, n)) : 40;
+  persist();
+}
+
 function getAiDifficulty() {
   return state.aiDifficulty || 'normal';
 }
@@ -120,6 +133,15 @@ function getBoardId() {
 function setBoardId(id) {
   if (!BoardData.isValidBoardId(id)) return;
   state.boardId = id;
+  persist();
+}
+
+function isTutorialDone() {
+  return !!state.tutorialDone;
+}
+
+function setTutorialDone() {
+  state.tutorialDone = true;
   persist();
 }
 
@@ -149,10 +171,14 @@ const Settings = {
   setDarkTheme,
   getVolume,
   setVolume,
+  getMusicVolume,
+  setMusicVolume,
   getAiDifficulty,
   setAiDifficulty,
   getBoardId,
   setBoardId,
+  isTutorialDone,
+  setTutorialDone,
   onChange,
   vibrate,
 };

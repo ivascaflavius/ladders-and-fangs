@@ -1,247 +1,257 @@
 // ai.js
-// Heuristic decision-making for the "Play vs Computer" single-player mode.
-// No search/lookahead — every decision point (which token to move, whether
-// to play Double Move, Shield, or Swap) is scored with a hand-tuned
-// heuristic that favors finishing tokens, climbing ladders, capturing,
-// avoiding exposure to capture, and picking up cards, in that rough order
-// of importance. Reuses game.js's own legality helpers so the AI can never
-// suggest an illegal move.
+// Decision-making for "Play vs Computer". Positions are scored in "turns
+// left": for each square, the average number of single-die turns a lone token
+// needs to finish, worked out once per board. That one number already knows
+// that a square just below a long ladder is good and one below a snake isn't.
+//
+//   Easy    moves furthest forward, ignores danger, and often just guesses
+//   Normal  weighs progress, captures and the risk of being captured
+//   Hard    also plays out the opponent's best reply to every option,
+//           including what they can do with the die it would hand them
+//
+// The computer sees what a player sees: your traps are a warning zone to it,
+// never an exact square.
 
 import BoardData from './board-data.js';
 import * as Game from './game.js';
 
-const { CARD_TYPES, MAX_CARDS } = Game;
+const { CARD_TYPES, otherPlayer } = Game;
+const pickRandom = (list) => list[Math.floor(Math.random() * list.length)];
 
-function otherPlayer(player) {
-  return player === 'host' ? 'guest' : 'host';
-}
+// ---------------------------------------------------------------- position value
+const turnsLeftCache = {};
 
-// Risk-term weight per difficulty: how heavily "opponent could capture me
-// next turn" counts against a move. Easy barely notices it; Hard weighs it
-// (and its severity, via the exact square) much more heavily.
-const RISK_WEIGHT = { easy: 0.3, normal: 1, hard: 2 };
-
-// Scores the outcome of moving `tokenIndex` by `roll` squares, from the
-// current state, from `player`'s perspective. Higher is better. Returns
-// -Infinity for a move that isn't legal (self-stack, overshoot).
-function evaluateSingleMove(state, player, tokenIndex, roll, difficulty = 'normal') {
-  const opp = otherPlayer(player);
-  const tokens = state.players[player].tokens;
-  const from = tokens[tokenIndex];
-  const dest = from + roll;
-  if (dest > BoardData.LAST_SQUARE) return -Infinity;
-  const otherIdx = tokenIndex === 0 ? 1 : 0;
-  if (dest !== 0 && dest === tokens[otherIdx] && dest !== BoardData.LAST_SQUARE) return -Infinity;
-
-  const ladder = BoardData.getLadder(dest);
-  const snake = BoardData.getSnake(dest);
-  const hasShield = state.players[player].cards.includes(CARD_TYPES.SHIELD);
-
-  let to = dest;
-  let score = roll;
-
-  if (ladder) {
-    to = ladder.to;
-    score += ladder.to - dest;
-  } else if (snake) {
-    if (hasShield) {
-      // The Shield would negate the bite, leaving the token at the (safe)
-      // snake head instead of sliding to the tail — no real penalty.
-      to = dest;
-    } else {
-      to = snake.to;
-      score -= (dest - snake.to) * 1.2; // sliding back is worse than never having moved
-    }
-  }
-
-  if (to === BoardData.LAST_SQUARE) {
-    const otherPos = tokens[otherIdx];
-    score += otherPos === BoardData.LAST_SQUARE ? 100000 : 400;
-  }
-
-  if (!BoardData.isSafeSquare(to)) {
-    state.players[opp].tokens.forEach((oppPos) => {
-      if (oppPos === to && to !== 0) score += 150 + oppPos;
-    });
-  }
-
-  if (BoardData.isCardSquare(to) && state.players[player].cards.length < MAX_CARDS) {
-    score += 20;
-  }
-
-  // Risk: could the opponent land exactly here next turn and capture us?
-  // Weighted by difficulty, and (on hard) by how many of the opponent's
-  // rolls (1-6) would actually reach it, not just whether any could.
-  if (!BoardData.isSafeSquare(to)) {
-    const weight = RISK_WEIGHT[difficulty] || 1;
-    state.players[opp].tokens.forEach((oppPos) => {
-      const diff = to - oppPos;
-      if (diff >= 1 && diff <= 6) {
-        const severity = difficulty === 'hard' ? 7 - diff : 1; // closer rolls are more likely-feeling and more punishing to walk into
-        score -= 10 * weight * severity;
-      }
-    });
-  }
-
-  return score;
-}
-
-// { type: 'double' } | { type: 'token', tokenIndex } | null
-export function chooseTokenMoveOrDouble(state, player, roll, difficulty = 'normal') {
-  const legal = Game.legalTokenIndices(state, player, roll);
-
-  // Easy: mostly plays legally but carelessly — a third of the time it just
-  // grabs a random legal token instead of the best one.
-  if (difficulty === 'easy' && legal.length > 0 && Math.random() < 0.35) {
-    return { type: 'token', tokenIndex: legal[Math.floor(Math.random() * legal.length)] };
-  }
-
-  let bestTokenIdx = null;
-  let bestTokenScore = -Infinity;
-  legal.forEach((idx) => {
-    const s = evaluateSingleMove(state, player, idx, roll, difficulty);
-    if (s > bestTokenScore) {
-      bestTokenScore = s;
-      bestTokenIdx = idx;
-    }
-  });
-
-  const hasDoubleMove = state.players[player].cards.includes(CARD_TYPES.DOUBLE_MOVE);
-  let doubleScore = -Infinity;
-  if (hasDoubleMove && Game.canPlayDoubleMove(state, player, roll)) {
-    const tokens = state.players[player].tokens;
-    const lockedIdx = tokens.indexOf(BoardData.LAST_SQUARE);
-    if (lockedIdx !== -1) {
-      const otherIdx = lockedIdx === 0 ? 1 : 0;
-      doubleScore = evaluateSingleMove(state, player, otherIdx, roll * 2, difficulty);
-    } else {
+function turnsLeftTable() {
+  const id = BoardData.getBoardId();
+  if (turnsLeftCache[id]) return turnsLeftCache[id];
+  const turns = new Array(BoardData.LAST_SQUARE + 1).fill(30);
+  turns[BoardData.LAST_SQUARE] = 0;
+  for (let pass = 0; pass < 400; pass++) {
+    for (let sq = BoardData.LAST_SQUARE - 1; sq >= 0; sq--) {
       let sum = 0;
-      let any = false;
-      [0, 1].forEach((idx) => {
-        if (tokens[idx] + roll <= BoardData.LAST_SQUARE) {
-          sum += evaluateSingleMove(state, player, idx, roll, difficulty);
-          any = true;
-        }
-      });
-      doubleScore = any ? sum + 5 : -Infinity; // small tempo bonus for advancing both tokens
+      for (let die = 1; die <= 6; die++) sum += turns[jump(Game.landingSquare(sq, die))];
+      turns[sq] = 1 + sum / 6;
     }
   }
-
-  if (doubleScore > -Infinity && doubleScore >= bestTokenScore) {
-    return { type: 'double' };
-  }
-  if (bestTokenIdx !== null) return { type: 'token', tokenIndex: bestTokenIdx };
-  return null;
+  turnsLeftCache[id] = turns;
+  return turns;
 }
 
-// How many of the opponent's tokens could roll exactly onto `square` this
-// turn (a 1-6 direct roll, no ladder chaining considered — same blind spot
-// a human placing a trap would have).
-function trapReachScore(state, opp, square) {
-  let score = 0;
-  state.players[opp].tokens.forEach((pos) => {
-    if (pos === BoardData.LAST_SQUARE) return;
-    const diff = square - pos;
-    if (diff >= 1 && diff <= 6) score += 1;
+function jump(square) {
+  const j = BoardData.getLadder(square) || BoardData.getSnake(square);
+  return j ? j.to : square;
+}
+
+// Bare position: { me: [a, b], opp: [c, d] }. Kept separate from real game
+// state so looking ahead is cheap and can't touch hidden information.
+function play(pos, tokenIndex, die, shielded) {
+  const landing = Game.landingSquare(pos.me[tokenIndex], die);
+  const to = shielded && BoardData.getSnake(landing) ? landing : jump(landing);
+  const me = pos.me.slice();
+  me[tokenIndex] = to;
+  const opp = pos.opp.map((sq) => (sq === to && sq !== 0 && !BoardData.isSafeSquare(sq) ? 0 : sq));
+  return { me, opp };
+}
+
+function legal(pos, dice) {
+  const moves = [];
+  dice.forEach((die, dieIndex) => {
+    if (dice.indexOf(die) !== dieIndex) return;
+    [0, 1].forEach((tokenIndex) => {
+      if (Game.isTokenLocked(pos.me[tokenIndex])) return;
+      const dest = Game.landingSquare(pos.me[tokenIndex], die);
+      if (dest === pos.me[1 - tokenIndex] && !Game.isTokenLocked(dest)) return;
+      moves.push({ tokenIndex, dieIndex, die });
+    });
   });
-  return score;
+  return moves;
 }
 
-// Places a trap. Never peeks at the opponent's own traps to decide anything
-// (the AI has no special knowledge beyond what a human would see), so this
-// stays fair at every difficulty.
-//
-// - Easy: the original naive heuristic — always plants it a few squares
-//   ahead of the opponent's lead token, whether or not that's actually a
-//   good spot this turn.
-// - Normal: scores every eligible square near the opponent's tokens by how
-//   many of them could roll directly onto it this turn, and picks the best;
-//   falls back to the easy heuristic if nothing scores.
-// - Hard: same scoring but searches further ahead and, if nothing is
-//   immediately reachable, holds the card for a better moment instead of
-//   wasting it on a low-odds square.
-export function chooseTrapSquare(state, player, difficulty = 'normal') {
-  if (!state.players[player].cards.includes(CARD_TYPES.TRAP)) return null;
-  const opp = otherPlayer(player);
-  const oppTokens = state.players[opp].tokens.filter((pos) => pos !== BoardData.LAST_SQUARE);
-  if (oppTokens.length === 0) return null;
+function race(pos) {
+  const t = turnsLeftTable();
+  const left = (tokens) => t[tokens[0]] + t[tokens[1]];
+  if (left(pos.me) === 0) return 1000;
+  if (left(pos.opp) === 0) return -1000;
+  return left(pos.opp) - left(pos.me);
+}
 
-  const placeAheadOfLeadToken = () => {
-    const target = Math.max(...oppTokens);
-    for (let offset = 2; offset <= 6; offset++) {
-      const sq = target + offset;
-      if (sq >= BoardData.LAST_SQUARE) continue;
-      if (Game.isTrapPlaceable(state, sq)) return sq;
+// Expected cost of the opponent capturing one of my tokens next turn.
+function exposure(pos, passedDie) {
+  const t = turnsLeftTable();
+  return pos.me.reduce((sum, sq) => sum + Game.captureRisk(pos.opp, sq, passedDie) * (t[0] - t[sq]), 0);
+}
+
+function staticScore(pos, passedDie) {
+  return race(pos) - exposure(pos, passedDie);
+}
+
+const flip = (pos) => ({ me: pos.opp, opp: pos.me });
+
+// Average over the opponent's fresh roll of the best they can do to me.
+function scoreAfterReply(pos, passedDie) {
+  if (Math.abs(race(pos)) >= 1000) return race(pos);
+  const theirs = flip(pos);
+  let total = 0;
+  let weight = 0;
+  for (let a = 1; a <= 6; a++) {
+    for (let b = passedDie || a; b <= (passedDie || 6); b++) {
+      const dice = [b, a];
+      const w = passedDie || a === b ? 1 : 2;
+      let best = Infinity;
+      legal(theirs, dice).forEach((m) => {
+        const after = play(theirs, m.tokenIndex, m.die, false);
+        const left = dice[1 - m.dieIndex];
+        // After their reply it's my turn: their exposure is my opportunity.
+        best = Math.min(best, -race(after) + exposure(after, left));
+      });
+      total += w * (best === Infinity ? race(pos) : best);
+      weight += w;
     }
-    return null;
+  }
+  return total / weight;
+}
+
+function positionOf(state, player) {
+  return { me: state.players[player].tokens, opp: state.players[otherPlayer(player)].tokens };
+}
+
+// How often each level overlooks the better move. Tuned by simulation so each
+// step up wins roughly two games in three to three in four.
+const EASY_GUESS = 0.1;
+const NORMAL_SLIP = 0.2;
+
+const CARD_VALUE = 2;
+const ZONE_COST = 0.8; // roughly 1-in-6 of a 12-square knockback
+
+function squareBonus(state, player, square) {
+  let bonus = 0;
+  if (BoardData.isCardSquare(square) && state.players[player].cards.length < Game.MAX_CARDS) bonus += CARD_VALUE;
+  if (Game.trapZonesAgainst(state, player).some(([a, b]) => square >= a && square <= b) && !BoardData.isSafeSquare(square)) bonus -= ZONE_COST;
+  return bonus;
+}
+
+function scoreMove(state, player, move, difficulty) {
+  const pos = positionOf(state, player);
+  const shielded = state.players[player].cards.includes(CARD_TYPES.SHIELD);
+  const after = play(pos, move.tokenIndex, move.die, shielded);
+  const left = state.dice.length > 1 ? state.dice[1 - move.dieIndex] : null;
+  const bonus = squareBonus(state, player, after.me[move.tokenIndex]);
+  if (state.doubleActive && left) {
+    // First half of a Double Move: judge it by the best follow-up.
+    const followUps = legal(after, [left]).map((m) => staticScore(play(after, m.tokenIndex, m.die, shielded), null));
+    return bonus + (followUps.length ? Math.max(...followUps) : staticScore(after, null));
+  }
+  return bonus + (difficulty === 'hard' ? scoreAfterReply(after, left) : staticScore(after, left));
+}
+
+// Returns { type: 'double' } or { type: 'move', tokenIndex, dieIndex }.
+// legalMoves() is never empty in CHOOSE_TOKEN (the engine ends the turn
+// instead), so this always has an answer.
+export function chooseMove(state, player, difficulty = 'normal') {
+  const moves = Game.legalMoves(state, player).map((m) => ({ ...m, die: state.dice[m.dieIndex] }));
+  const asMove = (m) => ({ type: 'move', tokenIndex: m.tokenIndex, dieIndex: m.dieIndex });
+
+  const forward = (m) => {
+    const from = state.players[player].tokens[m.tokenIndex];
+    return jump(Game.landingSquare(from, m.die)) - from;
   };
 
-  if (difficulty === 'easy') return placeAheadOfLeadToken();
-
-  let best = null;
-  let bestScore = 0;
-  const lookahead = difficulty === 'hard' ? 12 : 6;
-  const minSquare = Math.max(1, Math.min(...oppTokens) - 1);
-  const maxSquare = Math.min(BoardData.LAST_SQUARE - 1, Math.max(...oppTokens) + lookahead);
-  for (let sq = minSquare; sq <= maxSquare; sq++) {
-    if (!Game.isTrapPlaceable(state, sq)) continue;
-    const score = trapReachScore(state, opp, sq);
-    if (score > bestScore) {
-      bestScore = score;
-      best = sq;
-    }
+  if (difficulty === 'easy') {
+    if (Game.canPlayDoubleMove(state, player) && Math.random() < 0.5) return { type: 'double' };
+    if (Math.random() < EASY_GUESS) return asMove(pickRandom(moves));
+    return asMove(moves.reduce((best, m) => (forward(m) > forward(best) ? m : best)));
   }
-  if (best !== null) return best;
-  if (difficulty === 'hard') return null; // hold the card rather than waste it on a cold square
-  return placeAheadOfLeadToken();
+
+  if (difficulty === 'normal' && Math.random() < NORMAL_SLIP) {
+    // An ordinary lapse: grab the most distance and miss the danger.
+    return asMove(moves.reduce((best, m) => (forward(m) > forward(best) ? m : best)));
+  }
+
+  const bestOf = (s) => moves
+    .map((m) => ({ m, score: scoreMove(s, player, m, difficulty) }))
+    .reduce((best, x) => (x.score > best.score ? x : best));
+  const best = bestOf(state);
+  if (Game.canPlayDoubleMove(state, player)) {
+    const doubled = moves.map((m) => scoreMove({ ...state, doubleActive: true }, player, m, 'normal'));
+    const single = difficulty === 'hard' ? bestScore(state, player, moves) : best.score;
+    if (Math.max(...doubled) > single + CARD_VALUE * 0.75) return { type: 'double' };
+  }
+  return asMove(best.m);
 }
 
-// Comeback mechanic: when the AI is trailing and lands on a card square, it
-// gets to pick between two candidate cards. Ranked by rough general
-// usefulness — Trap and Shield are the strongest reactive/proactive tools,
-// Swap is situational, Double Move is nice-to-have.
-const CARD_PREFERENCE = [CARD_TYPES.TRAP, CARD_TYPES.SHIELD, CARD_TYPES.SWAP, CARD_TYPES.DOUBLE_MOVE];
-
-export function chooseCardOption(options) {
-  let best = 0;
-  let bestRank = Infinity;
-  options.forEach((cardType, idx) => {
-    const rank = CARD_PREFERENCE.indexOf(cardType);
-    if (rank !== -1 && rank < bestRank) {
-      bestRank = rank;
-      best = idx;
-    }
-  });
-  return best;
+// Same yardstick as the Double Move estimate, so the two can be compared.
+function bestScore(state, player, moves) {
+  return Math.max(...moves.map((m) => scoreMove(state, player, m, 'normal')));
 }
 
-export function shouldUseShield(state, player) {
-  return state.players[player].cards.includes(CARD_TYPES.SHIELD);
-}
-
-// Swap gives up an entire turn (no roll), so only worth it when trading up
-// meaningfully: send our least-advanced token to the opponent's most-
-// advanced token's square, and vice versa. Finished (locked) tokens can't be
-// targeted either way.
-const SWAP_SWING_THRESHOLD = 12;
-
-export function chooseSwap(state, player) {
-  if (!state.players[player].cards.includes(CARD_TYPES.SWAP)) return null;
-  const opp = otherPlayer(player);
-  const myTokens = state.players[player].tokens;
-  const oppTokens = state.players[opp].tokens;
-  let best = null;
-  let bestSwing = -Infinity;
-  for (let i = 0; i < 2; i++) {
-    if (!Game.isTokenSwappable(myTokens[i])) continue;
-    for (let j = 0; j < 2; j++) {
-      if (!Game.isTokenSwappable(oppTokens[j])) continue;
-      const swing = oppTokens[j] - myTokens[i];
-      if (swing > bestSwing) {
-        bestSwing = swing;
-        best = { myIdx: i, oppIdx: j };
+// ---------------------------------------------------------------- cards
+// Trap is free to play, so the only question is where. Aims for the square
+// the opponent is most likely to stop on, weighted by what it would cost them.
+export function chooseTrapSquare(state, player, difficulty = 'normal') {
+  if (!state.players[player].cards.includes(CARD_TYPES.TRAP)) return null;
+  const targets = state.players[otherPlayer(player)].tokens.filter((sq) => !Game.isTokenLocked(sq));
+  const eligible = [];
+  for (let sq = 1; sq < BoardData.LAST_SQUARE; sq++) if (Game.isTrapPlaceable(state, sq)) eligible.push(sq);
+  if (eligible.length === 0) return null;
+  if (difficulty === 'easy') {
+    const near = eligible.filter((sq) => targets.some((t) => sq > t && sq <= t + 12));
+    return pickRandom(near.length ? near : eligible);
+  }
+  const t = turnsLeftTable();
+  const value = (sq) => {
+    let reach = 0;
+    targets.forEach((from) => {
+      for (let a = 1; a <= 6; a++) {
+        const mid = jump(Game.landingSquare(from, a));
+        if (mid === sq) reach += 1;
+        else for (let b = 1; b <= 6; b++) if (jump(Game.landingSquare(mid, b)) === sq) reach += 1 / 6;
       }
-    }
-  }
-  return best && bestSwing > SWAP_SWING_THRESHOLD ? best : null;
+    });
+    return reach * Math.max(0, t[Math.max(0, sq - Game.TRAP_KNOCKBACK)] - t[sq]);
+  };
+  const best = eligible.reduce((b, sq) => (value(sq) > value(b) ? sq : b));
+  if (value(best) > 0) return best;
+  return null; // nothing within reach yet — keep the card
+}
+
+// Swap costs the whole turn, so it has to buy clearly more than a turn does.
+export function chooseSwap(state, player, difficulty = 'normal') {
+  if (!state.players[player].cards.includes(CARD_TYPES.SWAP)) return null;
+  const pos = positionOf(state, player);
+  const now = race(pos);
+  let best = null;
+  [0, 1].forEach((myIdx) => [0, 1].forEach((oppIdx) => {
+    if (!Game.isTokenSwappable(pos.me[myIdx]) || !Game.isTokenSwappable(pos.opp[oppIdx])) return;
+    const me = pos.me.slice();
+    const opp = pos.opp.slice();
+    [me[myIdx], opp[oppIdx]] = [opp[oppIdx], me[myIdx]];
+    const after = { me, opp };
+    const gain = (difficulty === 'easy' ? race(after) : staticScore(after, state.passedDie)) - now;
+    if (!best || gain > best.gain) best = { myIdx, oppIdx, gain };
+  }));
+  return best && best.gain > (difficulty === 'easy' ? 12 : 6) ? best : null;
+}
+
+export function shouldUseShield(state, player, difficulty = 'normal') {
+  if (difficulty === 'easy' || !state.pending || !state.pending.shieldChoice) return true;
+  const { tokenIndex, tailSquare } = state.pending.shieldChoice;
+  const t = turnsLeftTable();
+  return t[tailSquare] - t[state.players[player].tokens[tokenIndex]] > 1;
+}
+
+export function chooseCardOption(state, player, difficulty = 'normal') {
+  const { options } = state.pending.cardChoice;
+  if (difficulty === 'easy') return Math.floor(Math.random() * options.length);
+  const pos = positionOf(state, player);
+  const lead = Math.max(...pos.opp.filter((sq) => !Game.isTokenLocked(sq)), 0)
+    - Math.min(...pos.me.filter((sq) => !Game.isTokenLocked(sq)), 100);
+  const worth = {
+    [CARD_TYPES.SWAP]: lead > 20 ? 5 : 1.5,
+    [CARD_TYPES.DOUBLE_MOVE]: 3,
+    [CARD_TYPES.TRAP]: 2.5,
+    [CARD_TYPES.SHIELD]: 2,
+  };
+  const held = state.players[player].cards;
+  const score = (type) => worth[type] - (held.includes(type) ? 1.2 : 0);
+  return options.reduce((best, type, i) => (score(type) > score(options[best]) ? i : best), 0);
 }

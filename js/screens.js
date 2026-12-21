@@ -5,6 +5,7 @@
 
 const SCREEN_IDS = [
   'screen-menu',
+  'screen-setup',
   'screen-host-waiting',
   'screen-join-enter',
   'screen-join-connecting',
@@ -15,6 +16,7 @@ const SCREEN_IDS = [
 ];
 
 export function showScreen(id) {
+  document.documentElement.dataset.screen = id.replace('screen-', '');
   SCREEN_IDS.forEach((sid) => {
     const node = document.getElementById(sid);
     if (!node) return;

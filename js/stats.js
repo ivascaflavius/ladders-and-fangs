@@ -3,6 +3,8 @@
 // from the finished match's own gameState (log text + stats), so there's
 // nothing to sync — every player just tracks their own local history.
 
+import BoardData from './board-data.js';
+
 const STORAGE_KEY = 'laddersAndFangs.stats.v1';
 
 const DEFAULTS = {
@@ -124,7 +126,7 @@ export function recordMatchResult(gameState, myName, didWin, vsComputer) {
   state.longestLadderClimb = Math.max(state.longestLadderClimb, derived.longestLadderClimb);
   state.trapsSprungByMe += derived.trapsSprungByMe;
 
-  const boardId = gameState.boardId || 'classic';
+  const boardId = BoardData.getStatsId(gameState.boardId || 'classic');
   const boardStats = state.byBoard[boardId] || { gamesPlayed: 0, wins: 0 };
   boardStats.gamesPlayed++;
   if (didWin) boardStats.wins++;

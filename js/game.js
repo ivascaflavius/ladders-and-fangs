@@ -10,24 +10,30 @@
 //   ROLLING       optionally play Trap (free) or Swap (ends the turn), or roll
 //   CHOOSE_TOKEN  two dice are on the table; use ONE on either token. The
 //                 other die is handed to the opponent, who rolls only one
-//                 fresh die next turn. Double Move lets you use both instead.
+//                 fresh die next turn. Double Move lets you use both instead;
+//                 Reroll and Flip change the dice before you choose.
 
 import BoardData from './board-data.js';
+import { random } from './rng.js';
 
 export const CARD_TYPES = Object.freeze({
   SHIELD: 'shield',
   SWAP: 'swap',
   DOUBLE_MOVE: 'doubleMove',
   TRAP: 'trap',
+  REROLL: 'reroll',
+  FLIP: 'flip',
 });
 
 export const MAX_CARDS = 2;
-const CARD_POOL = [CARD_TYPES.SHIELD, CARD_TYPES.SWAP, CARD_TYPES.DOUBLE_MOVE, CARD_TYPES.TRAP];
+const CARD_POOL = [CARD_TYPES.SHIELD, CARD_TYPES.SWAP, CARD_TYPES.DOUBLE_MOVE, CARD_TYPES.TRAP, CARD_TYPES.REROLL, CARD_TYPES.FLIP];
 const CARD_LABELS = {
   [CARD_TYPES.SHIELD]: 'Shield',
   [CARD_TYPES.SWAP]: 'Swap',
   [CARD_TYPES.DOUBLE_MOVE]: 'Double Move',
   [CARD_TYPES.TRAP]: 'Trap',
+  [CARD_TYPES.REROLL]: 'Reroll',
+  [CARD_TYPES.FLIP]: 'Flip',
 };
 
 // A sprung trap always costs the same, so walking into a warning zone is a
@@ -59,13 +65,13 @@ export function otherPlayer(player) {
 }
 
 export function rollDie() {
-  return Math.floor(Math.random() * 6) + 1;
+  return Math.floor(random() * 6) + 1;
 }
 
 function drawCardOptions() {
   const pool = CARD_POOL.slice();
   for (let i = pool.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
+    const j = Math.floor(random() * (i + 1));
     [pool[i], pool[j]] = [pool[j], pool[i]];
   }
   return pool.slice(0, 3);
@@ -74,12 +80,17 @@ function drawCardOptions() {
 // boardId defaults to whatever board is currently active in BoardData — the
 // host is the only one who ever passes an explicit choice; a joining guest
 // just inherits whatever arrives in the host's SYNC_STATE.
-export function createInitialState(hostName, guestName, boardId) {
+//
+// A quick match is a race with one pawn each: the second one simply starts at
+// home, so no other rule needs to know about it.
+export function createInitialState(hostName, guestName, boardId, { quick = false } = {}) {
+  const tokens = () => (quick ? [0, BoardData.LAST_SQUARE] : [0, 0]);
   return {
+    quick,
     boardId: boardId || BoardData.getBoardId(),
     players: {
-      host: { name: hostName, tokens: [0, 0], cards: [] },
-      guest: { name: guestName, tokens: [0, 0], cards: [] },
+      host: { name: hostName, tokens: tokens(), cards: [] },
+      guest: { name: guestName, tokens: tokens(), cards: [] },
     },
     turn: 'host',
     phase: Phase.ROLLING,
@@ -91,6 +102,8 @@ export function createInitialState(hostName, guestName, boardId) {
     pending: null, // { player, shieldChoice?, cardChoice? }
     winner: null,
     log: [],
+    // Squares covered after each turn, [host, guest], for the match recap.
+    history: [],
     // Deterministic per-step animation trace for the move being resolved —
     // both peers compute the identical sequence from the same event.
     moveTrace: [],
@@ -235,7 +248,7 @@ export function previewMove(state, player, tokenIndex, dieIndex) {
 }
 
 // ---- Prepare* helpers: called ONLY by the acting player's client. They may
-// use Math.random(); the resulting event is what actually gets applied. ----
+// use random(); the resulting event is what actually gets applied. ----
 
 export function prepareRollEvent(state, player) {
   // The second value is ignored when a passed die is waiting.
@@ -250,12 +263,20 @@ export function prepareDoubleMoveEvent(state, player) {
   return { type: 'PLAY_DOUBLE_MOVE', player };
 }
 
+export function prepareRerollEvent(state, player) {
+  return { type: 'PLAY_REROLL', player, values: [rollDie(), rollDie()] };
+}
+
+export function prepareFlipEvent(state, player, dieIndex) {
+  return { type: 'PLAY_FLIP', player, dieIndex };
+}
+
 export function prepareSwapEvent(state, player, myTokenIndex, oppTokenIndex) {
   return { type: 'PLAY_SWAP', player, myTokenIndex, oppTokenIndex };
 }
 
 export function prepareTrapEvent(state, player, square) {
-  const start = square - Math.floor(Math.random() * TRAP_ZONE_SIZE);
+  const start = square - Math.floor(random() * TRAP_ZONE_SIZE);
   return { type: 'PLAY_TRAP', player, square, zoneStart: start };
 }
 
@@ -293,6 +314,10 @@ export function reduce(state, event) {
       return myTurn && state.phase === Phase.CHOOSE_TOKEN ? applyMove(state, event) : state;
     case 'PLAY_DOUBLE_MOVE':
       return myTurn && canPlayDoubleMove(state, event.player) ? applyDoubleMove(state, event) : state;
+    case 'PLAY_REROLL':
+      return myTurn && canPlayReroll(state, event.player) ? applyReroll(state, event) : state;
+    case 'PLAY_FLIP':
+      return myTurn && canPlayFlip(state, event.player, event.dieIndex) ? applyFlip(state, event) : state;
     case 'PLAY_SWAP':
       return myTurn && state.phase === Phase.ROLLING ? applySwap(state, event) : state;
     case 'PLAY_TRAP':
@@ -342,13 +367,58 @@ function applyForfeitTurn(state) {
   return endTurn(next, next.passedDie);
 }
 
+// Double, Reroll and Flip all need two untouched dice on the table.
+function canPlayDiceCard(state, player, cardType) {
+  return state.phase === Phase.CHOOSE_TOKEN && !state.doubleActive
+    && !!state.dice && state.dice.length === 2
+    && state.players[player].cards.includes(cardType);
+}
+
+export function canPlayReroll(state, player) {
+  return canPlayDiceCard(state, player, CARD_TYPES.REROLL);
+}
+
+function applyReroll(state, event) {
+  const next = clone(state);
+  const [a, b] = event.values;
+  spendCard(next, event.player, CARD_TYPES.REROLL);
+  next.dice = [a, b];
+  next.rolledFrom = null; // both dice tumble again, even a passed one
+  next.rollId++;
+  pushLog(next, `${nameOf(next, event.player)} played Reroll and got a ${a} and a ${b}.`, 'reroll');
+  if (legalMoves(next, event.player).length === 0) {
+    pushLog(next, `${nameOf(next, event.player)} has no legal move.`, 'forfeit');
+    return endTurn(next, null);
+  }
+  return next;
+}
+
+// The opposite face of a die: 1 and 6, 2 and 5, 3 and 4.
+export function flippedDie(die) {
+  return 7 - die;
+}
+
+// Only offered when it leaves something to play.
+export function canPlayFlip(state, player, dieIndex) {
+  if (!canPlayDiceCard(state, player, CARD_TYPES.FLIP) || !state.dice[dieIndex]) return false;
+  return legalMoves(withFlippedDie(state, dieIndex), player).length > 0;
+}
+
+export function withFlippedDie(state, dieIndex) {
+  return { ...state, dice: state.dice.map((die, i) => (i === dieIndex ? flippedDie(die) : die)) };
+}
+
+function applyFlip(state, event) {
+  const next = clone(withFlippedDie(state, event.dieIndex));
+  spendCard(next, event.player, CARD_TYPES.FLIP);
+  pushLog(next, `${nameOf(next, event.player)} played Flip: the ${state.dice[event.dieIndex]} is now a ${next.dice[event.dieIndex]}!`, 'flip');
+  return next;
+}
+
 // Playable after rolling, before the first move, and only when it really
 // gives two moves — so it can never be spent for nothing.
 export function canPlayDoubleMove(state, player) {
-  if (state.phase !== Phase.CHOOSE_TOKEN || state.doubleActive) return false;
-  if (!state.dice || state.dice.length !== 2) return false;
-  if (!state.players[player].cards.includes(CARD_TYPES.DOUBLE_MOVE)) return false;
-  return legalMoves(state, player).length > 0;
+  return canPlayDiceCard(state, player, CARD_TYPES.DOUBLE_MOVE) && legalMoves(state, player).length > 0;
 }
 
 function applyDoubleMove(state, event) {
@@ -476,6 +546,7 @@ function finishMove(next, player) {
     next.dice = null;
     next.doubleActive = false;
     next.endedAt = Date.now();
+    recordHistory(next);
     pushLog(next, `${nameOf(next, player)} wins!`, 'win');
     return next;
   }
@@ -538,12 +609,18 @@ function resolveCapture(state, player, tokenIndex, square) {
   pushLog(state, `${nameOf(state, player)} captured ${nameOf(state, opp)}'s token on ${square}!`, 'capture');
 }
 
+function recordHistory(state) {
+  const total = (p) => state.players[p].tokens[0] + state.players[p].tokens[1];
+  state.history = [...(state.history || []), [total('host'), total('guest')]];
+}
+
 // `passedDie` is whatever die stays on the table for the next player.
 function endTurn(next, passedDie) {
   next.pending = null;
   next.dice = null;
   next.doubleActive = false;
   next.passedDie = passedDie;
+  recordHistory(next);
   next.stats.turns++;
   next.turn = otherPlayer(next.turn);
   next.phase = Phase.ROLLING;

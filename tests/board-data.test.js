@@ -8,6 +8,7 @@
 import { test, describe, after } from 'node:test';
 import assert from 'node:assert/strict';
 import BoardData from '../js/board-data.js';
+import { averageTurns, generateBoard } from '../js/board-gen.js';
 
 describe('default board', () => {
   test('starts on classic', () => {
@@ -47,7 +48,8 @@ describe('setBoard / getBoardId', () => {
 describe('board fairness invariants', () => {
   after(() => BoardData.setBoard('classic'));
 
-  BoardData.getBoardList().forEach(({ id }) => {
+  const generated = Array.from({ length: 40 }, (_, i) => ({ id: `random-t${i}` }));
+  [...BoardData.getBoardList(), ...generated].forEach(({ id }) => {
     test(`${id}: 8 ladders, 8 snakes, 8 card squares, no overlaps`, () => {
       BoardData.setBoard(id);
       const { LADDERS, SNAKES, CARD_SQUARES, LAST_SQUARE } = BoardData;
@@ -71,6 +73,29 @@ describe('board fairness invariants', () => {
       ];
       assert.equal(new Set(allSquares).size, allSquares.length);
     });
+  });
+});
+
+describe('generated boards', () => {
+  after(() => BoardData.setBoard('classic'));
+
+  test('the same id always gives the same board', () => {
+    assert.deepEqual(generateBoard('random-abc'), generateBoard('random-abc'));
+    assert.notDeepEqual(generateBoard('random-abc').ladders, generateBoard('random-abd').ladders);
+  });
+
+  test('take about as long as the hand-made ones', () => {
+    for (let i = 0; i < 40; i++) {
+      const b = generateBoard(`random-t${i}`);
+      const turns = averageTurns(b.ladders, b.snakes);
+      assert.ok(turns >= 38 && turns <= 50, `random-t${i}: ${turns}`);
+    }
+  });
+
+  test('a malformed id falls back instead of being generated', () => {
+    BoardData.setBoard('random-<img>');
+    assert.equal(BoardData.getBoardId(), 'classic');
+    assert.match(BoardData.resolveBoardId('random'), /^random-[a-z0-9]+$/);
   });
 });
 

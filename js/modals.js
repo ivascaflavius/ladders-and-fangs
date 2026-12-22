@@ -9,6 +9,7 @@ import Settings from './settings.js';
 import { Icon } from './icons.js';
 import { showScreen } from './screens.js';
 import { pawnSvg } from './art.js';
+import { renderRecap } from './recap.js';
 
 const el = (id) => document.getElementById(id);
 
@@ -62,8 +63,9 @@ function formatTokenSquare(square) {
     : String(square);
 }
 
-function renderGameOverTokenRow(label, rowClass, player, tokens) {
+function renderGameOverTokenRow(label, rowClass, player, tokens, quick) {
   const values = tokens
+    .slice(0, quick ? 1 : 2)
     .map((sq, idx) => `${pawnSvg(player, idx)}<span class="game-over-token-pos">${formatTokenSquare(sq)}</span>`)
     .join('');
   return `
@@ -74,7 +76,10 @@ function renderGameOverTokenRow(label, rowClass, player, tokens) {
   `;
 }
 
-export function showGameOver(didWin, myName, winnerName, stats) {
+// `state` and `viewer` are for the recap chart, drawn from the viewer's side.
+export function showGameOver(didWin, myName, winnerName, stats, state, viewer) {
+  renderRecap(el('game-over-recap'), state, viewer);
+  const [mine, theirs] = stats.shared ? [state.players[viewer].name, state.players[viewer === 'host' ? 'guest' : 'host'].name].map(escapeHtml) : ['you', 'opponent'];
   el('game-over-title').innerHTML = didWin
     ? `You Win! <span class="inline-icon">${Icon.trophy}</span>`
     : escapeHtml(`${winnerName} Wins`);
@@ -82,8 +87,8 @@ export function showGameOver(didWin, myName, winnerName, stats) {
   const tokensEl = el('game-over-tokens');
   if (stats && stats.winnerTokens && stats.loserTokens) {
     tokensEl.innerHTML =
-      renderGameOverTokenRow(`${winnerName} (Winner)`, 'winner', stats.winnerPlayer, stats.winnerTokens) +
-      renderGameOverTokenRow(stats.loserName, 'loser', stats.loserPlayer, stats.loserTokens);
+      renderGameOverTokenRow(`${winnerName} (Winner)`, 'winner', stats.winnerPlayer, stats.winnerTokens, state.quick) +
+      renderGameOverTokenRow(stats.loserName, 'loser', stats.loserPlayer, stats.loserTokens, state.quick);
   } else {
     tokensEl.innerHTML = '';
   }
@@ -103,8 +108,8 @@ export function showGameOver(didWin, myName, winnerName, stats) {
     statsEl.innerHTML = `
       <div class="game-over-stat-row"><span><span class="game-over-stat-icon">${Icon.stopwatch}</span>Match time</span><strong>${formatDuration(stats.durationMs)}</strong></div>
       <div class="game-over-stat-row"><span><span class="game-over-stat-icon">${Icon.refresh}</span>Turns played</span><strong>${stats.turns}</strong></div>
-      <div class="game-over-stat-row"><span><span class="game-over-stat-icon">${Icon.card}</span>Power-ups used (you)</span><strong>${stats.myCardsPlayed}</strong></div>
-      <div class="game-over-stat-row"><span><span class="game-over-stat-icon">${Icon.card}</span>Power-ups used (opponent)</span><strong>${stats.oppCardsPlayed}</strong></div>
+      <div class="game-over-stat-row"><span><span class="game-over-stat-icon">${Icon.card}</span>Power-ups used (${mine})</span><strong>${stats.myCardsPlayed}</strong></div>
+      <div class="game-over-stat-row"><span><span class="game-over-stat-icon">${Icon.card}</span>Power-ups used (${theirs})</span><strong>${stats.oppCardsPlayed}</strong></div>
       ${extraRows.join('')}
     `;
   } else {
@@ -135,6 +140,19 @@ export function spawnConfetti(count = 46) {
     layer.appendChild(piece);
   }
   setTimeout(() => { layer.innerHTML = ''; }, 3200);
+}
+
+// ---------------------------------------------------------------- pass the device
+// Covers the board so the next player's hidden traps aren't shown to the
+// person who just played.
+export function showHandover(name, onReady) {
+  el('handover-title').textContent = `Pass to ${name}`;
+  el('btn-handover').onclick = () => { hideOverlay('handover-overlay'); onReady(); };
+  el('handover-overlay').classList.remove('hidden');
+}
+
+export function hideHandover() {
+  hideOverlay('handover-overlay');
 }
 
 // ---------------------------------------------------------------- generic confirm dialog
@@ -198,6 +216,7 @@ export function openSettingsModal() {
   el('settings-sound').checked = Settings.isSoundOn();
   el('settings-volume').value = String(Settings.getVolume());
   el('settings-music').value = String(Settings.getMusicVolume());
+  el('settings-timer').checked = Settings.isSoloTimerOn();
   el('settings-haptics').checked = Settings.isHapticsOn();
   el('settings-theme-dark').checked = Settings.isDarkTheme();
   el('settings-modal').classList.remove('hidden');
@@ -213,6 +232,7 @@ export function bindSettingsInputs(applyTheme) {
   el('settings-volume').addEventListener('input', (e) => Settings.setVolume(e.target.value));
   el('settings-music').addEventListener('input', (e) => Settings.setMusicVolume(e.target.value));
   el('settings-haptics').addEventListener('change', (e) => Settings.setHapticsOn(e.target.checked));
+  el('settings-timer').addEventListener('change', (e) => Settings.setSoloTimerOn(e.target.checked));
   el('settings-theme-dark').addEventListener('change', (e) => {
     Settings.setDarkTheme(e.target.checked);
     if (applyTheme) applyTheme();

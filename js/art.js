@@ -32,6 +32,15 @@ const SNAKE_STYLES = [
 ];
 const BOSS_STYLE = { body: '#b3122f', mark: '#ffcf5a', belly: '#ff9d9d', pattern: 'diamonds', boss: true };
 
+// "No idea what you'll get", for the board picker.
+export function randomPreview() {
+  let tiles = '';
+  for (let r = 0; r < 10; r++) {
+    for (let c = 0; c < 10; c++) if ((r + c) % 2) tiles += `<rect x="${c * 10}" y="${r * 10}" width="10" height="10"/>`;
+  }
+  return `<svg class="board-preview" viewBox="0 0 100 100" aria-hidden="true"><rect width="100" height="100" class="bp-a"/><g class="bp-b">${tiles}</g><text x="50" y="72" text-anchor="middle" class="bp-mark">?</text></svg>`;
+}
+
 export function snakeStyle(snake, index, all) {
   const length = (s) => s.from - s.to;
   const longest = all.reduce((a, b) => (length(b) > length(a) ? b : a));

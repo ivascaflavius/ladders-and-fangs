@@ -6,6 +6,8 @@
 // at call time automatically picks up whichever board is active without
 // needing to be passed a board reference explicitly.
 
+import { generateBoard } from './board-gen.js';
+
 const BOARD_SIZE = 10;
 const LAST_SQUARE = BOARD_SIZE * BOARD_SIZE; // 100
 
@@ -97,6 +99,34 @@ const BOARDS = {
 
 const DEFAULT_BOARD_ID = 'classic';
 
+// 'random' is what a player picks; resolveBoardId() turns it into the id of one
+// particular generated board when the match starts.
+const RANDOM_BOARD_ID = 'random';
+const GENERATED_ID = /^random-[a-z0-9]{1,16}$/;
+const generated = new Map();
+
+function findBoard(id) {
+  if (Object.prototype.hasOwnProperty.call(BOARDS, id)) return BOARDS[id];
+  if (typeof id !== 'string' || !GENERATED_ID.test(id)) return null;
+  if (!generated.has(id)) generated.set(id, generateBoard(id));
+  return generated.get(id);
+}
+
+function resolveBoardId(id) {
+  return id === RANDOM_BOARD_ID ? `random-${Math.random().toString(36).slice(2, 10) || '0'}` : id;
+}
+
+// Which scenery and colours a board uses. Hand-made boards have their own.
+function getTheme(id) {
+  const board = findBoard(id);
+  return board ? board.theme || board.id : DEFAULT_BOARD_ID;
+}
+
+// Every generated board shares one entry in the stats.
+function getStatsId(id) {
+  return GENERATED_ID.test(id) ? RANDOM_BOARD_ID : id;
+}
+
 let activeBoardId = DEFAULT_BOARD_ID;
 let LADDERS = [];
 let SNAKES = [];
@@ -151,7 +181,7 @@ function getBoardId() {
 // any consumer changes. Falls back to the default board for an unknown id
 // (e.g. a stale/foreign id received over the network).
 function setBoard(id) {
-  const def = BOARDS[id] || BOARDS[DEFAULT_BOARD_ID];
+  const def = findBoard(id) || BOARDS[DEFAULT_BOARD_ID];
   activeBoardId = def.id;
   LADDERS = def.ladders;
   SNAKES = def.snakes;
@@ -176,6 +206,7 @@ const BoardData = {
   BOARD_SIZE,
   LAST_SQUARE,
   DEFAULT_BOARD_ID,
+  RANDOM_BOARD_ID,
   LADDERS,
   SNAKES,
   CARD_SQUARES,
@@ -188,6 +219,9 @@ const BoardData = {
   setBoard,
   getBoardId,
   getBoardList,
+  resolveBoardId,
+  getTheme,
+  getStatsId,
   isValidBoardId,
 };
 

@@ -18,6 +18,12 @@ import * as AI from './ai.js';
 import BoardData from './board-data.js';
 import Stats from './stats.js';
 import { createTutorial, TUTORIAL_BOARD } from './tutorial.js';
+import { withSeed } from './rng.js';
+import { saveSolo, loadSolo, clearSolo } from './solo-save.js';
+import {
+  todayKey, dailyBoardId, prettyDate, getDailyResult, dailyResultOf, recordDailyResult, shareText, DAILY_DIFFICULTY,
+} from './daily.js';
+import { bindKeyboard } from './keyboard.js';
 
 const SESSION_KEY = 'laddersAndFangs.session.v1';
 const COMPUTER_NAME = 'Computer';
@@ -83,6 +89,12 @@ let disconnectDeadline = null;
 // handler (roll button, token taps, card hand) already works unmodified.
 let vsComputer = false;
 let computerActionTimer = null;
+// Two people sharing this screen. myPlayer follows whoever's turn it is, so
+// everything gated on isMyTurn() works for both of them.
+let passAndPlay = false;
+// The day being played ("2026-01-31") in a daily challenge, otherwise null.
+let dailyDate = null;
+const isOnline = () => !vsComputer && !passAndPlay;
 // What the player is in the middle of before rolling: null, 'trap' (picking a
 // square) or 'swap' (picking two pawns). Purely local until it's confirmed.
 let cardMode = null;
@@ -136,6 +148,31 @@ function clearSession() {
   } catch (err) {
     /* ignore */
   }
+}
+
+// ---------------------------------------------------------------- resuming a local match
+const saveSlot = () => (dailyDate ? 'daily' : 'match');
+
+function saveProgress() {
+  if (isOnline() || tutorial || !gameState) return;
+  if (gameState.phase === Game.Phase.GAME_OVER) clearSolo(saveSlot());
+  else saveSolo(saveSlot(), { state: gameState, type: passAndPlay ? 'local' : 'computer', difficulty: matchDifficulty, dailyDate });
+}
+
+function resumeSolo(slot) {
+  const save = loadSolo(slot);
+  if (!save) {
+    clearSolo(slot);
+    showMenu();
+    return;
+  }
+  beginLocalMatch(save.state, { type: save.type, difficulty: save.difficulty, date: save.dailyDate });
+}
+
+// In the daily challenge every random outcome is fixed by the day, the turn
+// and what is being drawn, so everyone gets the same luck.
+function seeded(kind, fn) {
+  return withSeed(dailyDate ? `${dailyDate}:${gameState.stats.turns}:${kind}` : null, fn);
 }
 
 // ---------------------------------------------------------------- network send helpers
@@ -217,15 +254,16 @@ function applyAndBroadcast(event) {
   }
   gameState = next;
   send(event);
+  saveProgress();
   processStateChange();
 }
 
 // Toasts and sounds for things the board animation doesn't already show.
 const TOASTS = {
   capture: Icon.fang, trap: Icon.trap, trapSet: Icon.trap, swap: Icon.swap,
-  double: Icon.fastForward, shield: Icon.shield, forfeit: Icon.hourglass, auto: Icon.hourglass,
+  double: Icon.fastForward, reroll: Icon.reroll, flip: Icon.flip, shield: Icon.shield, forfeit: Icon.hourglass, auto: Icon.hourglass,
 };
-const LOG_SOUNDS = { trapSet: 'card', swap: 'card', double: 'card', forfeit: 'cardEmpty' };
+const LOG_SOUNDS = { trapSet: 'card', swap: 'card', double: 'card', reroll: 'card', flip: 'card', forfeit: 'cardEmpty' };
 
 function announce(state) {
   const fresh = state.log.slice(announcedLogLen);
@@ -248,7 +286,7 @@ function maybeRunComputerTurn() {
   clearTimeout(computerActionTimer);
   const epoch = matchEpoch;
   computerActionTimer = setTimeout(() => {
-    if (epoch === matchEpoch && !isPaused) applyAndBroadcast(computerDecision(phase));
+    if (epoch === matchEpoch && !isPaused) applyAndBroadcast(seeded(`computer:${phase}:${gameState.log.length}`, () => computerDecision(phase)));
   }, 550 + Math.random() * 400);
 }
 
@@ -263,9 +301,10 @@ function computerDecision(phase) {
   }
   if (phase === Game.Phase.CHOOSE_TOKEN) {
     const move = (tutorial && tutorial.computerMove(s)) || AI.chooseMove(s, oppPlayer, level);
-    return move.type === 'double'
-      ? Game.prepareDoubleMoveEvent(s, oppPlayer)
-      : Game.prepareMoveEvent(s, oppPlayer, move.tokenIndex, move.dieIndex);
+    if (move.type === 'double') return Game.prepareDoubleMoveEvent(s, oppPlayer);
+    if (move.type === 'reroll') return rerollEvent(oppPlayer);
+    if (move.type === 'flip') return Game.prepareFlipEvent(s, oppPlayer, move.dieIndex);
+    return moveEvent(s, oppPlayer, move);
   }
   const trapSquare = AI.chooseTrapSquare(s, oppPlayer, level);
   if (trapSquare !== null) return Game.prepareTrapEvent(s, oppPlayer, trapSquare);
@@ -275,8 +314,17 @@ function computerDecision(phase) {
 }
 
 function rollEvent(player) {
-  const event = Game.prepareRollEvent(gameState, player);
+  const event = seeded('roll', () => Game.prepareRollEvent(gameState, player));
   return tutorial ? tutorial.roll(event, gameState) : event;
+}
+
+function rerollEvent(player) {
+  return seeded('reroll', () => Game.prepareRerollEvent(gameState, player));
+}
+
+function moveEvent(state, player, move, auto = false) {
+  // Both halves of a Double Move can reach a card square: draw separately.
+  return seeded(`cards:${state.dice.length}`, () => Game.prepareMoveEvent(state, player, move.tokenIndex, move.dieIndex, auto));
 }
 
 // ---------------------------------------------------------------- incoming events
@@ -310,7 +358,7 @@ function handleIncoming(data) {
       // The host's own board choice wins regardless of the guest's — it
       // rides along inside gameState.boardId in the SYNC_STATE sent below,
       // so the guest's client renders the same board rather than its own.
-      gameState = Game.createInitialState(Settings.getPlayerName(), data.name, Settings.getBoardId());
+      gameState = Game.createInitialState(Settings.getPlayerName(), data.name, BoardData.resolveBoardId(Settings.getBoardId()), { quick: Settings.isQuickMatch() });
       send({ type: 'HELLO', name: Settings.getPlayerName(), reply: true });
       send({ type: 'SYNC_STATE', state: gameState });
       if (networkRoom) saveSession(networkRoom.roomCode, 'host', true);
@@ -360,6 +408,14 @@ function handleIncoming(data) {
     remoteOpponentPaused = false;
     UI.hideOpponentPausedOverlay();
     renderGame();
+    return;
+  }
+
+  if (data.type === 'EMOTE') {
+    if (gameState && EMOTES[data.id]) {
+      UI.showEmote('opp', EMOTES[data.id]);
+      UI.playSound('click');
+    }
     return;
   }
 
@@ -437,32 +493,78 @@ function leaveMatch() {
   remoteOpponentPaused = false;
   UI.hideOpponentPausedOverlay();
   resetNetwork();
+  UI.hideHandover();
+  UI.toggleEmoteMenu(false);
   gameState = null;
   vsComputer = false;
+  passAndPlay = false;
+  dailyDate = null;
   clearSession();
   showMenu();
 }
 
-// ---------------------------------------------------------------- vs computer
-function startComputerGame({ guided = false } = {}) {
+// ---------------------------------------------------------------- local matches
+// Everything that needs no opponent on another device: against the computer,
+// pass-and-play, the daily challenge, the guided match, or resuming one.
+function beginLocalMatch(state, { type = 'computer', difficulty = 'normal', date = null, guided = false } = {}) {
   resetNetwork();
+  clearSession(); // no room to rejoin
   clearTimeout(computerActionTimer);
-  setCardMode(null);
-  tutorial = guided ? createTutorial() : null;
+  UI.hideHandover();
   myPlayer = 'host';
   oppPlayer = 'guest';
-  vsComputer = true;
-  matchDifficulty = guided ? 'easy' : Settings.getAiDifficulty();
-  clearSession(); // single-player has no room to rejoin
-  const boardId = guided ? TUTORIAL_BOARD : Settings.getBoardId();
-  gameState = Game.createInitialState(Settings.getPlayerName(), COMPUTER_NAME, boardId);
+  passAndPlay = type === 'local';
+  vsComputer = !passAndPlay;
+  matchDifficulty = difficulty;
+  dailyDate = date;
+  tutorial = guided ? createTutorial() : null;
+  gameState = state;
+  saveProgress();
   enterGameScreen();
 }
 
+function newLocalState(rivalName) {
+  return Game.createInitialState(
+    Settings.getPlayerName(),
+    rivalName,
+    BoardData.resolveBoardId(Settings.getBoardId()),
+    { quick: Settings.isQuickMatch() },
+  );
+}
+
+function startComputerGame() {
+  beginLocalMatch(newLocalState(COMPUTER_NAME), { difficulty: Settings.getAiDifficulty() });
+}
+
+function startPassAndPlay() {
+  let rival = Settings.getRivalName() || 'Player 2';
+  if (rival === Settings.getPlayerName()) rival += ' 2'; // names are how the turns are told apart
+  beginLocalMatch(newLocalState(rival), { type: 'local' });
+}
+
+function startDaily() {
+  const date = todayKey();
+  const save = loadSolo('daily');
+  if (save && save.dailyDate === date) {
+    resumeSolo('daily');
+    return;
+  }
+  const state = Game.createInitialState(Settings.getPlayerName(), COMPUTER_NAME, dailyBoardId(date));
+  beginLocalMatch(state, { difficulty: DAILY_DIFFICULTY, date });
+}
+
 // Starts a fresh match reusing the same connection/room (P2P) or just resets
-// local state (vs computer). Only the host is authoritative for P2P — see
-// the REMATCH_REQUEST handling in handleIncoming for the guest-initiated path.
+// local state. Only the host is authoritative for P2P — see the
+// REMATCH_REQUEST handling in handleIncoming for the guest-initiated path.
 function startRematch() {
+  if (passAndPlay) {
+    startPassAndPlay();
+    return;
+  }
+  if (dailyDate) {
+    startDaily();
+    return;
+  }
   if (vsComputer) {
     startComputerGame();
     return;
@@ -475,10 +577,11 @@ function startRematch() {
   }
   const hostName = gameState.players.host.name;
   const guestName = gameState.players.guest.name;
-  // Rematch repeats the same board the match was just played on, not
-  // whatever the host's Settings currently say (those can't change mid- or
-  // post-match anyway, but this keeps rematch unambiguous either way).
-  gameState = Game.createInitialState(hostName, guestName, gameState.boardId);
+  // Rematch repeats the same board and length, not whatever the host's
+  // Settings currently say. A random board is drawn afresh.
+  const { quick } = gameState;
+  const boardId = BoardData.resolveBoardId(BoardData.getStatsId(gameState.boardId));
+  gameState = Game.createInitialState(hostName, guestName, boardId, { quick });
   send({ type: 'SYNC_STATE', state: gameState });
   if (networkRoom) saveSession(networkRoom.roomCode, 'host');
   enterGameScreen();
@@ -593,7 +696,8 @@ let turnTimerKey = null;
 
 function updateTurnTimer() {
   const mine = isMyTurn() && gameState.phase !== Game.Phase.GAME_OVER;
-  if (!mine || isPaused || remoteOpponentPaused || tutorial) {
+  const wanted = isOnline() || Settings.isSoloTimerOn();
+  if (!mine || !wanted || isPaused || remoteOpponentPaused || tutorial) {
     stopTurnTimer();
     return;
   }
@@ -624,19 +728,20 @@ function stopTurnTimer() {
 async function resolveTimeout() {
   const state = gameState;
   const { phase } = state;
+  setCardMode(null);
   if (phase === Game.Phase.ROLLING) {
-    setCardMode(null);
     applyAndBroadcast(Game.prepareForfeitEvent(state, myPlayer));
     return;
   }
   // Only ever picks a real move, so time running out can't burn a card.
+  renderPanel(state);
   let index = 0;
   let event;
   if (phase === Game.Phase.CHOOSE_TOKEN) {
     const moves = Game.legalMoves(state, myPlayer);
     index = Math.floor(Math.random() * moves.length);
     const move = choicePreviews(state)[index];
-    event = Game.prepareMoveEvent(state, myPlayer, move.tokenIndex, move.dieIndex, true);
+    event = moveEvent(state, myPlayer, move, true);
   } else if (phase === Game.Phase.CARD_CHOICE) {
     index = Math.floor(Math.random() * state.pending.cardChoice.options.length);
     event = Game.prepareCardChoiceEvent(state, myPlayer, index, true);
@@ -656,7 +761,7 @@ function applyActiveBoard(boardId) {
     renderedBoardId = BoardData.getBoardId();
   }
   UI.applyScenery(renderedBoardId);
-  UI.setMusicMood(renderedBoardId);
+  UI.setMusicMood(BoardData.getTheme(renderedBoardId));
 }
 
 function enterGameScreen() {
@@ -674,6 +779,9 @@ function enterGameScreen() {
   remoteOpponentPaused = false;
   UI.hideOpponentPausedOverlay();
   setCardMode(null);
+  UI.toggleEmoteMenu(false);
+  el('btn-emote').classList.toggle('hidden', !isOnline());
+  el('game-layout').classList.toggle('guided', !!tutorial);
   UI.resetLogTracking();
   UI.showScreen('screen-game');
   startGameTimer();
@@ -685,15 +793,41 @@ function isMyTurn() {
   return !!gameState && gameState.turn === myPlayer;
 }
 
+// Pass-and-play: hands the controls to whoever's turn it is. If they have a
+// trap hidden on the board, the screen is covered until they say they're ready.
+function seatReady(state) {
+  if (!passAndPlay || state.turn === myPlayer) return true;
+  const sitDown = () => {
+    myPlayer = state.turn;
+    oppPlayer = Game.otherPlayer(myPlayer);
+  };
+  if (!Object.values(state.traps).some((t) => t.owner === state.turn)) {
+    sitDown();
+    return true;
+  }
+  UI.renderTraps(state, null);
+  UI.showHandover(state.players[state.turn].name, () => {
+    if (state !== gameState) return;
+    sitDown();
+    renderGame();
+  });
+  return false;
+}
+
 function renderGame() {
   if (!gameState) return;
   const state = gameState;
-  if (tutorial && tutorial.isOver(state)) tutorial = null;
+  if (tutorial && tutorial.isOver(state)) {
+    tutorial = null;
+    el('game-layout').classList.remove('guided');
+  }
   if (state.phase === Game.Phase.GAME_OVER) {
     finishMatch(state);
     return;
   }
-  UI.renderHeader(state, myPlayer, oppPlayer);
+  if (!seatReady(state)) return;
+  if (passAndPlay) UI.renderHeader(state, 'host', 'guest', true);
+  else UI.renderHeader(state, myPlayer, oppPlayer);
   UI.renderGameTimer(state.startedAt, state.endedAt);
   UI.renderLog(state);
   UI.renderTokens(state);
@@ -716,6 +850,7 @@ function tensionLevel(state) {
   return Math.max(...['host', 'guest'].map((p) => {
     const [low, high] = state.players[p].tokens.slice().sort((a, b) => a - b);
     if (high === BoardData.LAST_SQUARE && low >= 88) return 2;
+    if (state.quick) return low >= 75 ? 1 : 0; // the second pawn starts at home
     return high >= 90 ? 1 : 0;
   }));
 }
@@ -723,7 +858,13 @@ function tensionLevel(state) {
 function playableCards(state) {
   if (!isMyTurn()) return [];
   if (state.phase === Game.Phase.ROLLING) return [Game.CARD_TYPES.TRAP, Game.CARD_TYPES.SWAP];
-  return Game.canPlayDoubleMove(state, myPlayer) ? [Game.CARD_TYPES.DOUBLE_MOVE] : [];
+  if (state.phase !== Game.Phase.CHOOSE_TOKEN) return [];
+  const { DOUBLE_MOVE, REROLL, FLIP } = Game.CARD_TYPES;
+  return [
+    Game.canPlayDoubleMove(state, myPlayer) && DOUBLE_MOVE,
+    Game.canPlayReroll(state, myPlayer) && REROLL,
+    [0, 1].some((i) => Game.canPlayFlip(state, myPlayer, i)) && FLIP,
+  ].filter(Boolean);
 }
 
 // ---------------------------------------------------------------- the choice panel
@@ -752,7 +893,7 @@ function renderPanel(state) {
 
   if (state.phase === Game.Phase.ROLLING) {
     if (cardMode === 'trap') {
-      UI.showPanel({ prompt: 'Tap a square to hide your trap. They’ll only see a strip of six.', cancel: cancelCardMode });
+      UI.showPanel({ prompt: `Tap a square to hide your trap. ${passAndPlay ? 'Keep the screen to yourself!' : 'They’ll only see a strip of six.'}`, cancel: cancelCardMode });
     } else if (cardMode === 'swap') {
       UI.showPanel({ prompt: 'Trade places. This uses your whole turn.', options: swapOptions(state, act), cancel: cancelCardMode });
     } else {
@@ -761,12 +902,20 @@ function renderPanel(state) {
     return;
   }
 
+  if (state.phase === Game.Phase.CHOOSE_TOKEN && cardMode === 'flip') {
+    const options = [0, 1]
+      .filter((i) => Game.canPlayFlip(state, myPlayer, i) && state.dice.indexOf(state.dice[i]) === i)
+      .map((i) => UI.flipOption(state.dice[i], Game.flippedDie(state.dice[i]), () => { cardMode = null; act(() => Game.prepareFlipEvent(state, myPlayer, i))(); }));
+    UI.showPanel({ prompt: 'Turn one die over.', options, cancel: cancelCardMode });
+    return;
+  }
+
   if (state.phase === Game.Phase.CHOOSE_TOKEN) {
     const previews = choicePreviews(state)
       .map((p) => ({ ...p, disabled: !!tutorial && !tutorial.isAllowed(state, p) }));
     const pick = (i) => act(() => {
       UI.playSound('move');
-      return Game.prepareMoveEvent(state, myPlayer, previews[i].tokenIndex, previews[i].dieIndex);
+      return moveEvent(state, myPlayer, previews[i]);
     })();
     const opponent = state.players[oppPlayer].name;
     const name = document.createElement('i');
@@ -832,7 +981,8 @@ function onPlayCard(cardType) {
   }
   UI.playSound('click');
   if (cardType === Game.CARD_TYPES.DOUBLE_MOVE) applyAndBroadcast(Game.prepareDoubleMoveEvent(gameState, myPlayer));
-  else setCardMode(cardType === Game.CARD_TYPES.TRAP ? 'trap' : 'swap');
+  else if (cardType === Game.CARD_TYPES.REROLL) applyAndBroadcast(rerollEvent(myPlayer));
+  else setCardMode(cardType); // trap, swap and flip need one more choice
 }
 
 function setCardMode(mode) {
@@ -846,7 +996,7 @@ function setCardMode(mode) {
       (square) => {
         if (state !== gameState) return;
         setCardMode(null);
-        applyAndBroadcast(Game.prepareTrapEvent(state, myPlayer, square));
+        applyAndBroadcast(seeded(`trap:${state.log.length}`, () => Game.prepareTrapEvent(state, myPlayer, square)));
       },
     );
   }
@@ -858,6 +1008,20 @@ function cancelCardMode() {
   renderGame();
 }
 
+// ---------------------------------------------------------------- reactions (online only)
+// Sent by number, so nobody can put their own words on the other screen.
+const EMOTES = ['Nice move!', 'Ouch!', 'So close!', 'Good luck!', 'Your turn!', 'Good game!'];
+const EMOTE_GAP_MS = 1500;
+let lastEmoteAt = 0;
+
+function sendEmote(id) {
+  UI.toggleEmoteMenu(false);
+  if (!isOnline() || Date.now() - lastEmoteAt < EMOTE_GAP_MS) return;
+  lastEmoteAt = Date.now();
+  send({ type: 'EMOTE', id });
+  UI.showEmote('me', EMOTES[id]);
+}
+
 // ---------------------------------------------------------------- end of match
 function finishMatch(state) {
   stopTitleFlash();
@@ -866,25 +1030,57 @@ function finishMatch(state) {
   matchStatsRecorded = true;
   UI.setMusicTension(0);
   UI.renderLog(state);
-  const didWin = state.winner === myPlayer;
-  UI.playSound(didWin ? 'win' : 'lose');
-  UI.haptic(didWin ? 'win' : 'move');
+  const didWin = !passAndPlay && state.winner === myPlayer;
+  const viewer = passAndPlay ? 'host' : myPlayer;
+  const rival = Game.otherPlayer(viewer);
+  const celebrate = didWin || passAndPlay;
+  UI.playSound(celebrate ? 'win' : 'lose');
+  UI.haptic(celebrate ? 'win' : 'move');
   const loserPlayer = Game.otherPlayer(state.winner);
   UI.showGameOver(didWin, state.players[myPlayer].name, state.players[state.winner].name, {
     durationMs: (state.endedAt || Date.now()) - state.startedAt,
     turns: state.stats.turns + 1, // the winning move ends the match mid-turn
-    myCardsPlayed: state.stats.cardsPlayed[myPlayer],
-    oppCardsPlayed: state.stats.cardsPlayed[oppPlayer],
+    myCardsPlayed: state.stats.cardsPlayed[viewer],
+    oppCardsPlayed: state.stats.cardsPlayed[rival],
     winnerPlayer: state.winner,
     loserPlayer,
     loserName: state.players[loserPlayer].name,
     winnerTokens: state.players[state.winner].tokens,
     loserTokens: state.players[loserPlayer].tokens,
+    shared: passAndPlay,
     ...Stats.matchHighlights(state.log),
-  });
+  }, state, viewer);
+  el('btn-rematch').classList.toggle('hidden', !!dailyDate);
+  el('btn-share-daily').classList.toggle('hidden', !dailyDate);
+  el('share-label').textContent = 'Share result';
+  if (dailyDate) {
+    const mine = dailyResultOf(state, myPlayer, dailyDate);
+    if (recordDailyResult(mine).strip !== mine.strip) el('share-label').textContent = 'Share first result';
+  }
   clearSession();
-  if (didWin) UI.spawnConfetti();
-  Stats.recordMatchResult(state, state.players[myPlayer].name, didWin, vsComputer);
+  if (celebrate) UI.spawnConfetti();
+  if (!passAndPlay) Stats.recordMatchResult(state, state.players[myPlayer].name, didWin, vsComputer);
+}
+
+async function shareDaily() {
+  const result = dailyDate && getDailyResult(dailyDate);
+  if (!result) return;
+  const text = shareText(result);
+  // Phones get the share sheet; everywhere else it goes on the clipboard.
+  if (navigator.share && window.matchMedia('(pointer: coarse)').matches) {
+    try {
+      await navigator.share({ text });
+    } catch (err) {
+      /* closed without sharing */
+    }
+    return;
+  }
+  try {
+    await navigator.clipboard.writeText(text);
+    el('share-label').textContent = 'Copied!';
+  } catch (err) {
+    el('share-label').textContent = 'Couldn’t copy';
+  }
 }
 
 // A real pause: freezes the clock and the computer. In a P2P match the
@@ -895,13 +1091,14 @@ function pauseGame() {
   stopTitleFlash();
   clearTimeout(computerActionTimer);
   UI.setMusicPlaying(false);
-  if (!vsComputer) send({ type: 'PAUSE' });
+  UI.toggleEmoteMenu(false);
+  if (isOnline()) send({ type: 'PAUSE' });
   UI.showScreen('screen-pause');
 }
 
 function resumeGame() {
   isPaused = false;
-  if (!vsComputer) send({ type: 'RESUME' });
+  if (isOnline()) send({ type: 'RESUME' });
   UI.setMusicPlaying(true);
   UI.showScreen('screen-game');
   // Anything still animating will hand the controls back itself.
@@ -920,8 +1117,9 @@ function el(id) {
 let setupMode = 'computer';
 
 function showMenu() {
+  renderMenuMatches();
   UI.applyScenery(Settings.getBoardId());
-  UI.setMusicMood(Settings.getBoardId());
+  UI.setMusicMood(BoardData.getTheme(Settings.getBoardId()));
   UI.setMusicTension(0);
   UI.setMusicPlaying(!document.hidden);
   renderMenuStats();
@@ -929,6 +1127,22 @@ function showMenu() {
   const isNew = !Settings.isTutorialDone() && Stats.getStats().gamesPlayed === 0;
   el('btn-learn').classList.toggle('is-new', isNew);
   UI.showScreen('screen-menu');
+}
+
+// The two buttons whose wording depends on what's been played.
+function renderMenuMatches() {
+  const save = loadSolo('match');
+  el('btn-continue').classList.toggle('hidden', !save);
+  el('btn-vs-computer').classList.toggle('btn-primary', !save);
+  el('btn-vs-computer').classList.toggle('btn-secondary', !!save);
+  if (save) el('continue-detail').textContent = `Against ${save.state.players.guest.name}, turn ${save.state.stats.turns + 1}`;
+
+  const date = todayKey();
+  const result = getDailyResult(date);
+  const unfinished = loadSolo('daily');
+  const detail = unfinished && unfinished.dailyDate === date ? `${prettyDate(date)}: in progress`
+    : result ? `${result.won ? 'Won' : 'Lost'} in ${result.turns} turns` : `${prettyDate(date)}: same dice for all`;
+  el('daily-detail').textContent = detail;
 }
 
 function openSetup(mode) {
@@ -939,7 +1153,8 @@ function openSetup(mode) {
 
 function startTutorial() {
   Settings.setTutorialDone();
-  startComputerGame({ guided: true });
+  const state = Game.createInitialState(Settings.getPlayerName(), COMPUTER_NAME, TUTORIAL_BOARD);
+  beginLocalMatch(state, { difficulty: 'easy', guided: true });
 }
 
 function renderIdentityChip() {
@@ -958,10 +1173,14 @@ function onClick(id, handler) {
 
 function bindMenu() {
   onClick('btn-vs-computer', () => openSetup('computer'));
+  onClick('btn-continue', () => resumeSolo('match'));
+  onClick('btn-local', () => openSetup('local'));
+  onClick('btn-daily', startDaily);
+  el('setup-rival-name').addEventListener('input', (e) => Settings.setRivalName(e.target.value));
   onClick('btn-host', () => openSetup('host'));
   onClick('btn-join', () => UI.showScreen('screen-join-enter'));
   onClick('btn-learn', startTutorial);
-  onClick('btn-setup-start', () => (setupMode === 'host' ? hostGame() : startComputerGame()));
+  onClick('btn-setup-start', () => ({ host: hostGame, local: startPassAndPlay, computer: startComputerGame })[setupMode]());
   onClick('btn-setup-back', showMenu);
   onClick('btn-stats', () => { renderMenuStats(); UI.openStatsModal(); });
   onClick('btn-stats-close', UI.closeStatsModal);
@@ -996,9 +1215,15 @@ function bindGameScreen() {
   onClick('btn-pause-log', UI.openLogModal);
   onClick('btn-pause-settings', UI.openSettingsModal);
   onClick('btn-abandon', () => UI.showConfirm(
-    vsComputer ? 'Leave this match?' : 'Leave this match? Your opponent will see you as disconnected.',
+    tutorial ? 'Leave this match?' : !isOnline() ? 'Leave this match? You can pick it up again from the menu.' : 'Leave this match? Your opponent will see you as disconnected.',
     abandonMatch,
   ));
+  onClick('btn-share-daily', shareDaily);
+  UI.renderEmoteMenu(EMOTES, sendEmote);
+  onClick('btn-emote', () => UI.toggleEmoteMenu(el('emote-menu').classList.contains('hidden')));
+  document.addEventListener('pointerdown', (e) => {
+    if (!e.target.closest('#emote-menu, #btn-emote')) UI.toggleEmoteMenu(false);
+  });
   onClick('btn-log-close', UI.closeLogModal);
   onClick('btn-game-over-log', UI.openLogModal);
   onClick('btn-rematch', startRematch);
@@ -1009,6 +1234,23 @@ function bindSettingsModal() {
   UI.bindSettingsInputs();
   onClick('btn-settings-close', UI.closeSettingsModal);
   Settings.onChange(renderIdentityChip);
+}
+
+// ---------------------------------------------------------------- install + offline
+function bindInstall() {
+  let prompt = null;
+  window.addEventListener('beforeinstallprompt', (e) => {
+    e.preventDefault();
+    prompt = e;
+    el('btn-install').classList.remove('hidden');
+  });
+  onClick('btn-install', () => {
+    if (prompt) prompt.prompt();
+    prompt = null;
+    el('btn-install').classList.add('hidden');
+  });
+  // eslint-disable-next-line no-console
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch((err) => console.warn('Offline mode unavailable', err));
 }
 
 // ---------------------------------------------------------------- boot
@@ -1022,6 +1264,9 @@ function boot() {
   bindMenu();
   bindGameScreen();
   bindSettingsModal();
+  bindKeyboard();
+  bindInstall();
+  UI.watchBoardSize();
   renderIdentityChip();
   // Audio may only start from a user gesture, so the first tap switches it on.
   document.addEventListener('pointerdown', UI.unlockAudio, { once: true });

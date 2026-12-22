@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 import * as Game from '../js/game.js';
 import * as AI from '../js/ai.js';
 import BoardData from '../js/board-data.js';
+import { withSeed } from '../js/rng.js';
 import { createTutorial, scriptMatchesBoard } from '../js/tutorial.js';
 
 const { Phase, CARD_TYPES } = Game;
@@ -147,6 +148,54 @@ describe('cards', () => {
   });
 });
 
+describe('dice cards', () => {
+  test('Reroll replaces both dice, even a passed one, and keeps the turn', () => {
+    let state = freshState({ cards: [CARD_TYPES.REROLL] });
+    assert.equal(Game.canPlayReroll(state, 'host'), false); // not rolled yet
+    state.passedDie = 4;
+    state = roll(state, 2);
+    state = Game.reduce(state, { type: 'PLAY_REROLL', player: 'host', values: [6, 3] });
+    assert.deepEqual(state.dice, [6, 3]);
+    assert.equal(state.turn, 'host');
+    assert.deepEqual(state.players.host.cards, []);
+    assert.equal(state.log.filter((e) => e.kind === 'turn').length, 1);
+  });
+
+  test('Flip turns one die to its opposite face', () => {
+    let state = roll(freshState({ cards: [CARD_TYPES.FLIP] }), 2, 6);
+    state = Game.reduce(state, Game.prepareFlipEvent(state, 'host', 1));
+    assert.deepEqual(state.dice, [2, 1]);
+    assert.deepEqual(state.players.host.cards, []);
+    assert.equal(Game.reduce(state, Game.prepareFlipEvent(state, 'host', 0)), state); // card is gone
+  });
+
+  test('neither works once Double Move is running', () => {
+    let state = roll(freshState({ cards: [CARD_TYPES.FLIP, CARD_TYPES.DOUBLE_MOVE] }), 2, 6);
+    state = Game.reduce(state, Game.prepareDoubleMoveEvent(state, 'host'));
+    assert.equal(Game.canPlayFlip(state, 'host', 0), false);
+  });
+});
+
+describe('quick match', () => {
+  test('one pawn each, and getting it home wins', () => {
+    let state = Game.createInitialState('Host', 'Guest', 'classic', { quick: true });
+    state.players.host.tokens[0] = 97;
+    state = roll(state, 3, 1);
+    assert.equal(Game.legalMoves(state, 'host').length, 2);
+    state = move(state, 0, 0);
+    assert.equal(state.winner, 'host');
+  });
+});
+
+describe('seeded dice', () => {
+  test('the same key repeats, and chance comes back afterwards', () => {
+    const throwDice = () => withSeed('day-1', () => Array.from({ length: 20 }, Game.rollDie));
+    assert.deepEqual(throwDice(), throwDice());
+    assert.notDeepEqual(throwDice(), withSeed('day-2', () => Array.from({ length: 20 }, Game.rollDie)));
+    assert.notDeepEqual(Array.from({ length: 20 }, Game.rollDie), Array.from({ length: 20 }, Game.rollDie));
+  });
+});
+
 describe('traps', () => {
   test('only ordinary empty squares are eligible', () => {
     const state = freshState({ host: [50, 0] });
@@ -213,6 +262,8 @@ function computerStep(state, level) {
   if (state.phase === Phase.CARD_CHOICE) return Game.prepareCardChoiceEvent(state, p, AI.chooseCardOption(state, p, level));
   if (state.phase === Phase.CHOOSE_TOKEN) {
     const m = AI.chooseMove(state, p, level);
+    if (m.type === 'reroll') return Game.prepareRerollEvent(state, p);
+    if (m.type === 'flip') return Game.prepareFlipEvent(state, p, m.dieIndex);
     return m.type === 'double' ? Game.prepareDoubleMoveEvent(state, p) : Game.prepareMoveEvent(state, p, m.tokenIndex, m.dieIndex);
   }
   const trap = AI.chooseTrapSquare(state, p, level);
@@ -225,11 +276,11 @@ const strip = (s) => ({ ...s, startedAt: 0, endedAt: 0, log: s.log.map((e) => e.
 
 describe('whole matches', () => {
   test('every AI level always finishes, and two peers never diverge', () => {
-    BoardData.getBoardList().forEach(({ id }) => {
+    [...BoardData.getBoardList().map((b) => b.id), 'random-test1', 'random-test2'].forEach((id) => {
       BoardData.setBoard(id);
       ['easy', 'normal', 'hard'].forEach((level) => {
         for (let game = 0; game < 12; game++) {
-          let a = Game.createInitialState('Host', 'Guest', id);
+          let a = Game.createInitialState('Host', 'Guest', id, { quick: game % 3 === 0 });
           let b = JSON.parse(JSON.stringify(a));
           let steps = 0;
           while (!a.winner) {
@@ -242,6 +293,7 @@ describe('whole matches', () => {
             if (steps % 10 === 0) assert.deepEqual(strip(a), strip(b));
           }
           assert.deepEqual(strip(a), strip(b));
+          assert.equal(a.history.length, a.log.filter((e) => e.kind === 'turn').length);
         }
       });
     });

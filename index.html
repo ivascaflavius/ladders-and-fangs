@@ -5,6 +5,13 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
   <title>Ladders &amp; Fangs</title>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 24 24%22 fill=%22none%22><path d=%22M4 18c2-3 0-4.5 2-7s5 1 6-2-1-4.5 1.5-6.5%22 stroke=%22%23ff5f7a%22 stroke-width=%222.4%22 stroke-linecap=%22round%22/><circle cx=%2214.6%22 cy=%223.6%22 r=%222%22 fill=%22%23ff5f7a%22/></svg>" />
+  <meta name="description" content="A strategy twist on Snakes &amp; Ladders. Play a friend, the computer, or the daily challenge." />
+  <meta name="theme-color" content="#0b1f24" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-title" content="Fangs" />
+  <link rel="manifest" href="manifest.webmanifest" />
+  <link rel="apple-touch-icon" href="icons/icon-180.png" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600;700&family=Nunito:wght@400;600;700;800&display=swap" />
@@ -38,13 +45,18 @@
           <h1 class="title">Ladders <span>&amp;</span> Fangs</h1>
           <p class="subtitle">Two dice. One for you, one for them.</p>
         </div>
+        <button id="btn-continue" class="btn btn-primary btn-large btn-two-line hidden" type="button"><span data-icon="play"></span><span>Continue match<small id="continue-detail"></small></span></button>
         <button id="btn-vs-computer" class="btn btn-primary btn-large" type="button"><span data-icon="computer"></span>Play vs Computer</button>
         <div class="menu-friend">
           <span>With a friend</span>
+          <button id="btn-local" class="btn btn-secondary" type="button"><span data-icon="users"></span>One device</button>
           <button id="btn-host" class="btn btn-secondary" type="button"><span data-icon="dice"></span>Host</button>
           <button id="btn-join" class="btn btn-secondary" type="button"><span data-icon="link"></span>Join</button>
         </div>
-        <button id="btn-learn" class="btn btn-secondary btn-learn" type="button"><span data-icon="help"></span><span>Learn to play<small>A guided first match, about 2 minutes</small></span></button>
+        <div class="menu-pair">
+          <button id="btn-daily" class="btn btn-secondary btn-two-line" type="button"><span data-icon="calendar"></span><span>Daily<small id="daily-detail">Same dice for everyone</small></span></button>
+          <button id="btn-learn" class="btn btn-secondary btn-two-line" type="button"><span data-icon="help"></span><span>Learn<small>Guided, 2 minutes</small></span></button>
+        </div>
         <div class="menu-bottom">
           <button id="btn-menu-identity" class="identity-chip" type="button" aria-label="Open settings">
             <span class="identity-avatar" id="menu-identity-avatar">P</span>
@@ -52,6 +64,7 @@
             <span class="identity-edit" data-icon="gear"></span>
           </button>
           <button id="btn-stats" class="icon-btn" type="button" aria-label="Stats" title="Stats"><span data-icon="trophy"></span></button>
+          <button id="btn-install" class="icon-btn hidden" type="button" aria-label="Install the game" title="Install the game"><span data-icon="download"></span></button>
           <button id="btn-about" class="icon-btn" type="button" aria-label="About" title="About"><span data-icon="info"></span></button>
         </div>
       </div>
@@ -62,6 +75,8 @@
       <div class="panel setup-panel">
         <h2 id="setup-title">Play vs Computer</h2>
         <div id="setup-boards" class="setup-boards" role="group" aria-label="Board"></div>
+        <label id="setup-rival" class="setup-rival"><span>Second player</span><input id="setup-rival-name" type="text" maxlength="16" placeholder="Player 2" autocomplete="off" /></label>
+        <div id="setup-length" class="segmented two" role="group" aria-label="Match length"></div>
         <div id="setup-difficulty">
           <div id="setup-levels" class="segmented" role="group" aria-label="Difficulty"></div>
         </div>
@@ -120,11 +135,13 @@
             <button id="btn-pause" class="icon-btn" type="button" aria-label="Pause menu"><span data-icon="hamburger"></span></button>
             <div class="turn-indicator" id="turn-indicator">—</div>
             <div class="game-stats"><span id="stat-turn">Turn 1</span><span id="stat-time">0:00</span></div>
+            <button id="btn-emote" class="icon-btn hidden" type="button" aria-label="Send a reaction" aria-expanded="false" title="Send a reaction"><span data-icon="chat"></span></button>
           </div>
           <div class="players-strip">
             <div class="player-chip" id="chip-me"></div>
             <div class="player-chip" id="chip-opp"></div>
           </div>
+          <div id="live-log" class="event-log live-log" aria-hidden="true"></div>
         </header>
 
         <div class="board-wrap">
@@ -149,6 +166,10 @@
         </footer>
       </div>
 
+      <div id="emote-menu" class="emote-menu hidden" role="group" aria-label="Reactions"></div>
+      <div id="emote-me" class="emote-bubble" role="status"></div>
+      <div id="emote-opp" class="emote-bubble" role="status"></div>
+
       <!-- large transient event toast -->
       <div id="event-toast" class="event-toast"></div>
     </section>
@@ -171,6 +192,8 @@
       <div class="panel">
         <h2 id="game-over-title">Game Over</h2>
         <div id="game-over-tokens" class="game-over-tokens"></div>
+        <div id="game-over-recap" class="recap hidden"></div>
+        <button id="btn-share-daily" class="btn btn-primary hidden" type="button"><span data-icon="copy"></span> <span id="share-label">Share result</span></button>
         <div id="game-over-stats" class="game-over-stats"></div>
         <button id="btn-rematch" class="btn btn-primary" type="button"><span data-icon="refresh"></span> Rematch</button>
         <button id="btn-game-over-log" class="btn btn-secondary" type="button"><span data-icon="scroll"></span> View Event Log</button>
@@ -214,6 +237,10 @@
         <label class="settings-row toggle-row">
           <span class="settings-row-label"><span class="settings-icon" data-icon="vibrate"></span>Haptics</span>
           <input id="settings-haptics" type="checkbox" />
+        </label>
+        <label class="settings-row toggle-row">
+          <span class="settings-row-label"><span class="settings-icon" data-icon="stopwatch"></span><span>Turn timer<small>Online matches always use it</small></span></span>
+          <input id="settings-timer" type="checkbox" />
         </label>
         <button id="btn-settings-close" class="btn btn-primary" type="button">Done</button>
       </div>
@@ -259,7 +286,10 @@
             <li><span class="inline-icon" data-icon="swap"></span><span><strong>Swap</strong> Instead of rolling, trade places with a rival pawn.</span></li>
             <li><span class="inline-icon" data-icon="fastForward"></span><span><strong>Double</strong> After rolling, use both dice and pass none on.</span></li>
             <li><span class="inline-icon" data-icon="trap"></span><span><strong>Trap</strong> Hide it before you roll. It knocks a rival back 12. They see only a strip of six squares. Shields don’t stop it.</span></li>
+            <li><span class="inline-icon" data-icon="reroll"></span><span><strong>Reroll</strong> After rolling, throw both dice again.</span></li>
+            <li><span class="inline-icon" data-icon="flip"></span><span><strong>Flip</strong> After rolling, turn one die to its opposite face: 1 and 6, 2 and 5, 3 and 4.</span></li>
           </ul>
+          <p class="keys-help"><strong>Keyboard:</strong> <kbd>Space</kbd> roll, <kbd>1</kbd>–<kbd>9</kbd> pick a move, <kbd>Q</kbd> <kbd>W</kbd> play a card, <kbd>Esc</kbd> cancel or pause.</p>
         </div>
         <button id="btn-howtoplay-close" class="btn btn-primary" type="button">Got it</button>
       </div>
@@ -278,10 +308,22 @@
           Design and concept: <strong>Flavius Ivasca</strong>. Built and improved with AI
           assistance (Claude Code).
         </p>
+        <p class="about-text">
+          Install it to play offline, full screen: use your browser’s install button, or on iPhone tap Share, then Add to Home Screen.
+        </p>
         <a class="btn btn-secondary about-github-link" href="https://github.com/ivascaflavius" target="_blank" rel="noopener noreferrer">
           <span data-icon="github"></span>github.com/ivascaflavius
         </a>
         <button id="btn-about-close" class="btn btn-primary" type="button">Close</button>
+      </div>
+    </div>
+
+    <!-- ===================== PASS THE DEVICE ===================== -->
+    <div id="handover-overlay" class="overlay solid hidden">
+      <div class="overlay-panel">
+        <h2 id="handover-title"></h2>
+        <p class="hint">You have a hidden trap on the board. Take the device before you look.</p>
+        <button id="btn-handover" class="btn btn-primary" type="button">Show my board</button>
       </div>
     </div>
 

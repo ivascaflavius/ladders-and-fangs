@@ -57,6 +57,20 @@ export const Icon = {
 
   pencil: svg(`<path d="M4 20l.9-3.6L15.8 5.5a1.6 1.6 0 012.3 0l1.4 1.4a1.6 1.6 0 010 2.3L8.6 20.1z" ${S}/><path d="M14.3 7l3.7 3.7" ${T}/>`),
 
+  reroll: svg(`<rect x="8" y="8" width="8" height="8" rx="2" ${S}/><circle cx="12" cy="12" r="1.2" fill="currentColor"/><path d="M3.5 12A8.5 8.5 0 0118 6M20.5 12A8.5 8.5 0 016 18" ${S}/><path d="M18.3 2.8V6.3h-3.5M5.7 21.2v-3.5h3.5" ${S}/>`),
+
+  flip: svg(`<path d="M4 9.5V6a2 2 0 012-2h12a2 2 0 012 2v3.5M4 14.5V18a2 2 0 002 2h12a2 2 0 002-2v-3.5" ${S}/><path d="M3 12h18" stroke="currentColor" stroke-width="1.5" stroke-dasharray="2 2.5"/><circle cx="12" cy="8" r="1.3" fill="currentColor"/><circle cx="8" cy="16.2" r="1.3" fill="currentColor"/><circle cx="16" cy="16.2" r="1.3" fill="currentColor"/>`),
+
+  chat: svg(`<path d="M5 4.5h14a1.5 1.5 0 011.5 1.5v9a1.5 1.5 0 01-1.5 1.5h-7L7.5 20.5v-4H5A1.5 1.5 0 013.5 15V6A1.5 1.5 0 015 4.5z" ${S}/><path d="M8 9h8M8 12.5h5" ${T}/>`),
+
+  calendar: svg(`<rect x="4" y="5.5" width="16" height="15" rx="2" ${S}/><path d="M4 10h16M8.5 3v4M15.5 3v4" ${S}/><path d="M12 12.3l.9 1.8 2 .3-1.450 1.4.35 2-1.8-.95-1.8.95.350-2-1.450-1.4 2-.3z" fill="currentColor"/>`),
+
+  download: svg(`<path d="M12 4v10.5M7.5 10.5L12 15l4.5-4.5M5 19.5h14" ${S}/>`),
+
+  play: svg(`<path d="M7.5 5v14l11-7z" fill="currentColor" ${S}/>`),
+
+  users: svg(`<circle cx="8.5" cy="8.5" r="3" ${S}/><path d="M3 19c.6-3.2 2.7-5 5.5-5s4.9 1.8 5.5 5" ${S}/><path d="M15 5.8a3 3 0 010 5.4M17 14.5c2 .7 3.4 2.2 4 4.5" ${S}/>`),
+
   hamburger: svg(`<path d="M4 6.5h16M4 12h16M4 17.5h16" ${S}/>`),
 
   scroll: svg(`<path d="M6 4h9a2.5 2.5 0 012.5 2.5V19a1.5 1.5 0 01-1.5 1.5H8A2.5 2.5 0 015.5 18V6A2 2 0 016 4z" ${S}/><path d="M17.5 6.5v10.8a2.2 2.2 0 002.2 2.2" ${S}/><path d="M9 9h6M9 12.5h6M9 16h3" ${T}/>`),

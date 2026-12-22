@@ -14,9 +14,10 @@
 
 import BoardData from './board-data.js';
 import * as Game from './game.js';
+import { random } from './rng.js';
 
 const { CARD_TYPES, otherPlayer } = Game;
-const pickRandom = (list) => list[Math.floor(Math.random() * list.length)];
+const pickRandom = (list) => list[Math.floor(random() * list.length)];
 
 // ---------------------------------------------------------------- position value
 const turnsLeftCache = {};
@@ -144,7 +145,7 @@ function scoreMove(state, player, move, difficulty) {
   return bonus + (difficulty === 'hard' ? scoreAfterReply(after, left) : staticScore(after, left));
 }
 
-// Returns { type: 'double' } or { type: 'move', tokenIndex, dieIndex }.
+// Returns { type: 'double' | 'reroll' }, { type: 'flip', dieIndex } or { type: 'move', tokenIndex, dieIndex }.
 // legalMoves() is never empty in CHOOSE_TOKEN (the engine ends the turn
 // instead), so this always has an answer.
 export function chooseMove(state, player, difficulty = 'normal') {
@@ -157,12 +158,14 @@ export function chooseMove(state, player, difficulty = 'normal') {
   };
 
   if (difficulty === 'easy') {
-    if (Game.canPlayDoubleMove(state, player) && Math.random() < 0.5) return { type: 'double' };
-    if (Math.random() < EASY_GUESS) return asMove(pickRandom(moves));
+    if (Game.canPlayDoubleMove(state, player) && random() < 0.5) return { type: 'double' };
+    if (Game.canPlayReroll(state, player) && random() < 0.3) return { type: 'reroll' };
+    if (Game.canPlayFlip(state, player, 0) && state.dice[0] < 4 && random() < 0.5) return { type: 'flip', dieIndex: 0 };
+    if (random() < EASY_GUESS) return asMove(pickRandom(moves));
     return asMove(moves.reduce((best, m) => (forward(m) > forward(best) ? m : best)));
   }
 
-  if (difficulty === 'normal' && Math.random() < NORMAL_SLIP) {
+  if (difficulty === 'normal' && random() < NORMAL_SLIP) {
     // An ordinary lapse: grab the most distance and miss the danger.
     return asMove(moves.reduce((best, m) => (forward(m) > forward(best) ? m : best)));
   }
@@ -176,7 +179,32 @@ export function chooseMove(state, player, difficulty = 'normal') {
     const single = difficulty === 'hard' ? bestScore(state, player, moves) : best.score;
     if (Math.max(...doubled) > single + CARD_VALUE * 0.75) return { type: 'double' };
   }
-  return asMove(best.m);
+  return diceCard(state, player, moves) || asMove(best.m);
+}
+
+// A flip or reroll has to beat the dice on the table by more than the card is
+// worth keeping. Flipping is certain, so it's compared exactly; a reroll is
+// compared with the average of all 36 rolls.
+const DICE_CARD_MARGIN = 1.5;
+
+function diceCard(state, player, moves) {
+  const flips = [0, 1].filter((i) => Game.canPlayFlip(state, player, i));
+  const canReroll = Game.canPlayReroll(state, player);
+  if (!flips.length && !canReroll) return null;
+  const scoreOf = (s) => {
+    const options = Game.legalMoves(s, player).map((m) => ({ ...m, die: s.dice[m.dieIndex] }));
+    return options.length ? bestScore(s, player, options) : race(positionOf(s, player));
+  };
+  const target = bestScore(state, player, moves) + DICE_CARD_MARGIN;
+  let best = null;
+  const consider = (score, play) => { if (score > (best ? best.score : target)) best = { score, play }; };
+  flips.forEach((dieIndex) => consider(scoreOf(Game.withFlippedDie(state, dieIndex)), { type: 'flip', dieIndex }));
+  if (canReroll) {
+    let sum = 0;
+    for (let a = 1; a <= 6; a++) for (let b = 1; b <= 6; b++) sum += scoreOf({ ...state, dice: [a, b] });
+    consider(sum / 36, { type: 'reroll' });
+  }
+  return best && best.play;
 }
 
 // Same yardstick as the Double Move estimate, so the two can be compared.
@@ -241,7 +269,7 @@ export function shouldUseShield(state, player, difficulty = 'normal') {
 
 export function chooseCardOption(state, player, difficulty = 'normal') {
   const { options } = state.pending.cardChoice;
-  if (difficulty === 'easy') return Math.floor(Math.random() * options.length);
+  if (difficulty === 'easy') return Math.floor(random() * options.length);
   const pos = positionOf(state, player);
   const lead = Math.max(...pos.opp.filter((sq) => !Game.isTokenLocked(sq)), 0)
     - Math.min(...pos.me.filter((sq) => !Game.isTokenLocked(sq)), 100);
@@ -250,6 +278,8 @@ export function chooseCardOption(state, player, difficulty = 'normal') {
     [CARD_TYPES.DOUBLE_MOVE]: 3,
     [CARD_TYPES.TRAP]: 2.5,
     [CARD_TYPES.SHIELD]: 2,
+    [CARD_TYPES.REROLL]: 2.2,
+    [CARD_TYPES.FLIP]: 2.4,
   };
   const held = state.players[player].cards;
   const score = (type) => worth[type] - (held.includes(type) ? 1.2 : 0);

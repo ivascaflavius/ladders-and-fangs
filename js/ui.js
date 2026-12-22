@@ -12,7 +12,7 @@ import Stats from './stats.js';
 import { Icon } from './icons.js';
 import { CARD_META } from './card-meta.js';
 import { CARD_TYPES } from './game.js';
-import { pawnSvg, boardPreview, menuHero } from './art.js';
+import { pawnSvg, boardPreview, randomPreview, menuHero } from './art.js';
 import { renderScene } from './scene.js';
 import { highlightChoice } from './board-render.js';
 import { highlightDie } from './dice.js';
@@ -47,8 +47,9 @@ export function applyTheme() {
 
 // Tints the whole app (backdrop, tiles, ladder material) for a board.
 export function applyScenery(boardId) {
-  document.documentElement.dataset.board = boardId;
-  renderScene(boardId, Settings.isDarkTheme());
+  const theme = BoardData.getTheme(boardId);
+  document.documentElement.dataset.board = theme;
+  renderScene(theme, Settings.isDarkTheme());
 }
 
 function escapeHtml(text) {
@@ -66,20 +67,22 @@ export function bindSettingsInputs() {
 }
 
 // ---------------------------------------------------------------- players
-export function renderHeader(state, myPlayer, oppPlayer) {
+// `shared` is pass-and-play: nobody is "you", so names do all the work.
+export function renderHeader(state, myPlayer, oppPlayer, shared = false) {
   const turnEl = el('turn-indicator');
   if (state.phase === 'game-over') turnEl.textContent = 'Game over';
+  else if (shared) turnEl.textContent = `${state.players[state.turn].name}’s turn`;
   else if (state.turn === myPlayer) turnEl.textContent = 'Your turn';
   else turnEl.innerHTML = `${escapeHtml(state.players[state.turn].name)}'s turn<span class="inline-dots">...</span>`;
 
   // Colours follow the host/guest role, so a player is the same colour on
   // both screens. Both hands are open: knowing a Swap is coming is part of it.
-  [['chip-me', myPlayer, ' (you)'], ['chip-opp', oppPlayer, '']].forEach(([id, player, suffix]) => {
+  [['chip-me', myPlayer, shared ? '' : ' (you)'], ['chip-opp', oppPlayer, '']].forEach(([id, player, suffix]) => {
     const { name, tokens, cards } = state.players[player];
     const chip = el(id);
     chip.className = `player-chip ${player}${state.turn === player ? ' active-turn' : ''}`;
     chip.innerHTML = `<span class="chip-name">${escapeHtml(name)}${suffix}</span>
-      <span class="chip-tokens">${tokens.map((sq, i) => `<span>${pawnSvg(player, i)}${sq === BoardData.LAST_SQUARE ? Icon.lock : sq || '–'}</span>`).join('')}</span>
+      <span class="chip-tokens">${(state.quick ? tokens.slice(0, 1) : tokens).map((sq, i) => `<span>${pawnSvg(player, i)}${sq === BoardData.LAST_SQUARE ? Icon.lock : sq || '–'}</span>`).join('')}</span>
       <span class="chip-cards">${cards.map((c) => `<span title="${CARD_META[c].label}">${CARD_META[c].icon}</span>`).join('')}</span>`;
   });
   el('stat-turn').textContent = `Turn ${state.stats.turns + 1}`;
@@ -115,6 +118,7 @@ export function showPanel({ prompt, coach = false, options = [], cancel = null }
   const row = el('panel-options');
   row.innerHTML = '';
   row.classList.toggle('many', options.length > 2);
+  row.classList.toggle('cards', options.some((opt) => opt.cls === 'option-card'));
   options.forEach((opt) => {
     const btn = document.createElement('button');
     btn.type = 'button';
@@ -174,6 +178,10 @@ export function swapOption(myPlayer, oppPlayer, myIdx, oppIdx, myPos, oppPos, on
   };
 }
 
+export function flipOption(from, to, onPick) {
+  return { html: `<span class="option-main">${die(from)}<span>→</span>${die(to)}<span>Turn the ${from} into a <b>${to}</b></span></span>`, onPick };
+}
+
 // The random pick when time runs out: a highlight cycles and slows to a stop.
 export async function animatePanelRoulette(chosenIndex) {
   const buttons = Array.from(document.querySelectorAll('#panel-options .option:not(:disabled)'));
@@ -192,6 +200,42 @@ export function setRollButton(enabled, label) {
   const btn = el('btn-roll');
   btn.disabled = !enabled;
   btn.textContent = label;
+}
+
+// ---------------------------------------------------------------- reactions
+export function renderEmoteMenu(emotes, onPick) {
+  const menu = el('emote-menu');
+  menu.innerHTML = '';
+  emotes.forEach((text, i) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.textContent = text;
+    btn.addEventListener('click', () => onPick(i));
+    menu.appendChild(btn);
+  });
+}
+
+export function toggleEmoteMenu(open) {
+  const menu = el('emote-menu');
+  menu.classList.toggle('hidden', !open);
+  el('btn-emote').setAttribute('aria-expanded', String(open));
+  if (!open) return;
+  const at = el('btn-emote').getBoundingClientRect();
+  menu.style.top = `${at.bottom + 8}px`;
+  menu.style.left = `${Math.max(8, Math.min(at.left, window.innerWidth - menu.offsetWidth - 8))}px`;
+}
+
+// A speech bubble under the sender's name.
+const emoteTimers = {};
+export function showEmote(side, text) {
+  const bubble = el(`emote-${side}`);
+  const at = el(`chip-${side}`).getBoundingClientRect();
+  bubble.textContent = text;
+  bubble.style.left = `${at.left + 12}px`;
+  bubble.style.top = `${at.bottom + 6}px`;
+  bubble.classList.add('show');
+  clearTimeout(emoteTimers[side]);
+  emoteTimers[side] = setTimeout(() => bubble.classList.remove('show'), 2600);
 }
 
 // One countdown for the whole turn: a bar above the panel. null hides it.
@@ -224,6 +268,8 @@ export const CARD_HINTS = {
   [CARD_TYPES.SHIELD]: 'Shield: you’ll be asked when a snake bites',
   [CARD_TYPES.SWAP]: 'Swap: play it at the start of your turn, instead of rolling',
   [CARD_TYPES.DOUBLE_MOVE]: 'Double: roll first, then play it to use both dice',
+  [CARD_TYPES.REROLL]: 'Reroll: roll first, then play it to throw both dice again',
+  [CARD_TYPES.FLIP]: 'Flip: roll first, then play it to turn a die over',
   [CARD_TYPES.TRAP]: 'Trap: play it at the start of your turn, then roll as usual',
 };
 
@@ -234,35 +280,49 @@ const DIFFICULTIES = [
   ['hard', 'Hard', 'Thinks a turn ahead'],
 ];
 
+const LENGTHS = [
+  [false, 'Full match', 'Two pawns each'],
+  [true, 'Quick match', 'One pawn each, half the time'],
+];
+
+const SETUP_TITLES = { host: 'Host a game', computer: 'Play vs Computer', local: 'Two players, one device' };
+
 export function renderSetup(mode) {
-  el('setup-title').textContent = mode === 'host' ? 'Host a game' : 'Play vs Computer';
+  el('setup-title').textContent = SETUP_TITLES[mode];
   el('btn-setup-start').textContent = mode === 'host' ? 'Create room' : 'Start match';
-  el('setup-difficulty').classList.toggle('hidden', mode === 'host');
+  el('setup-difficulty').classList.toggle('hidden', mode !== 'computer');
+  el('setup-rival').classList.toggle('hidden', mode !== 'local');
+  el('setup-rival-name').value = Settings.getRivalName();
   const refresh = () => renderSetup(mode);
 
   const boards = el('setup-boards');
   boards.innerHTML = '';
-  BoardData.getBoardList().forEach((board) => {
+  const random = { id: BoardData.RANDOM_BOARD_ID, name: 'Random', tagline: 'New every match' };
+  [...BoardData.getBoardList(), random].forEach((board) => {
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'board-option';
-    btn.dataset.board = board.id; // scopes the theme's tile and ladder colours
+    btn.dataset.board = BoardData.getTheme(board.id); // scopes the theme's tile and ladder colours
     btn.setAttribute('aria-pressed', String(Settings.getBoardId() === board.id));
-    btn.innerHTML = `${boardPreview(board)}<b>${board.name}</b><small>${board.tagline}</small>`;
+    btn.innerHTML = `${board === random ? randomPreview() : boardPreview(board)}<b>${board.name}</b><small>${board.tagline}</small>`;
     btn.onclick = () => { Settings.setBoardId(board.id); applyScenery(board.id); refresh(); };
     boards.appendChild(btn);
   });
 
-  const levels = el('setup-levels');
-  levels.innerHTML = '';
-  DIFFICULTIES.forEach(([id, label, desc]) => {
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.setAttribute('aria-pressed', String(Settings.getAiDifficulty() === id));
-    btn.innerHTML = `<b>${label}</b><small>${desc}</small>`;
-    btn.onclick = () => { Settings.setAiDifficulty(id); refresh(); };
-    levels.appendChild(btn);
-  });
+  const segments = (id, choices, current, onPick) => {
+    const row = el(id);
+    row.innerHTML = '';
+    choices.forEach(([value, label, desc]) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.setAttribute('aria-pressed', String(current === value));
+      btn.innerHTML = `<b>${label}</b><small>${desc}</small>`;
+      btn.onclick = () => { onPick(value); refresh(); };
+      row.appendChild(btn);
+    });
+  };
+  segments('setup-length', LENGTHS, Settings.isQuickMatch(), Settings.setQuickMatch);
+  segments('setup-levels', DIFFICULTIES, Settings.getAiDifficulty(), Settings.setAiDifficulty);
 }
 
 export function renderMenuHero() {
@@ -271,6 +331,10 @@ export function renderMenuHero() {
 
 // ---------------------------------------------------------------- log
 let lastLogLen = 0;
+// Written to both the log dialog and the live log beside the board on big
+// screens (style.css decides whether that one shows).
+const logEls = () => [el('event-log'), el('live-log')];
+
 // The log is append-only within a match (game.js never rewrites earlier
 // entries), so only the new entries since the last render need DOM nodes —
 // clearing and rebuilding the *entire* history on every single new line
@@ -278,7 +342,6 @@ let lastLogLen = 0;
 // DOM churn over the course of the game, for no benefit since nothing
 // earlier ever changes.
 export function renderLog(state) {
-  const logEl = el('event-log');
   if (state.log.length === lastLogLen) return;
   const hostName = state.players.host.name;
   const guestName = state.players.guest.name;
@@ -303,16 +366,15 @@ export function renderLog(state) {
     } else {
       div.textContent = entry.text;
     }
-    logEl.appendChild(div);
+    logEls().forEach((logEl, n) => logEl.appendChild(n ? div.cloneNode(true) : div));
   }
   lastLogLen = state.log.length;
-  logEl.scrollTop = logEl.scrollHeight;
+  logEls().forEach((logEl) => { logEl.scrollTop = logEl.scrollHeight; });
 }
 
 export function resetLogTracking() {
   lastLogLen = 0;
-  const logEl = el('event-log');
-  if (logEl) logEl.innerHTML = '';
+  logEls().forEach((logEl) => { logEl.innerHTML = ''; });
 }
 
 // ---------------------------------------------------------------- transient center-screen toast
@@ -377,7 +439,7 @@ export function renderMenuStats(stats) {
   // a complete roster rather than leaving the viewer wondering if a board
   // they haven't tried yet is even tracked.
   const byBoard = stats.byBoard || {};
-  const boardRowsHtml = BoardData.getBoardList()
+  const boardRowsHtml = [...BoardData.getBoardList(), { id: BoardData.RANDOM_BOARD_ID, name: 'Random' }]
     .map(({ id, name }) => {
       const boardStats = byBoard[id];
       const text = boardStats && boardStats.gamesPlayed > 0

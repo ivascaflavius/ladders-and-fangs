@@ -13,6 +13,8 @@ import { drawLadder, drawSnake, snakeSpine, snakeStyle, squareCenter, pawnSvg } 
 const el = (id) => document.getElementById(id);
 
 let innerEl = null;
+let connectionsEl = null;
+let drawnScale = 0;
 let choicesEl = null;
 let tokensLayerEl = null;
 let bubbleEl = null;
@@ -24,10 +26,9 @@ const tokenKey = (player, idx) => `${player}${idx}`;
 
 export function initBoard() {
   const board = el('board');
-  const at = (sq) => squareCenter(sq);
   board.innerHTML = '<div class="board-inner"></div>';
   innerEl = board.firstChild;
-  document.documentElement.dataset.board = BoardData.getBoardId();
+  document.documentElement.dataset.board = BoardData.getTheme(BoardData.getBoardId());
 
   let numbers = '';
   for (let sq = 1; sq <= BoardData.LAST_SQUARE; sq++) {
@@ -49,17 +50,16 @@ export function initBoard() {
     numbers += `<div class="square-label" style="left:${col * 10}%;top:${(9 - row) * 10}%"><span>${sq}${turn}</span>${icon ? `<em>${icon}</em>` : ''}</div>`;
   }
 
-  const ladders = BoardData.LADDERS.map((l) => `<g>${drawLadder(at(l.from), at(l.to))}</g>`).join('');
-  const snakes = BoardData.SNAKES
-    .map((s, i) => `<g>${drawSnake(at(s.from), at(s.to), snakeStyle(s, i, BoardData.SNAKES), { delay: (i * 0.9) % 5 })}</g>`)
-    .join('');
   innerEl.insertAdjacentHTML('beforeend', `
-    <svg class="connections-layer" viewBox="0 0 100 100" aria-hidden="true">${ladders}${snakes}</svg>
+    <svg class="connections-layer" viewBox="0 0 100 100" aria-hidden="true"></svg>
     <div class="labels-layer" aria-hidden="true">${numbers}</div>
     <div class="start-tray" aria-hidden="true"><span>Start</span></div>
     <div class="choices-layer"></div>
     <div class="tokens-layer"></div>
     <div class="square-bubble" role="status"></div>`);
+  connectionsEl = innerEl.querySelector('.connections-layer');
+  drawnScale = 0;
+  drawConnections();
   choicesEl = innerEl.querySelector('.choices-layer');
   tokensLayerEl = innerEl.querySelector('.tokens-layer');
   bubbleEl = innerEl.querySelector('.square-bubble');
@@ -78,6 +78,31 @@ export function initBoard() {
   });
   innerEl.addEventListener('pointerleave', () => bubbleEl.classList.remove('show'));
   innerEl.addEventListener('click', (e) => showBubble(e.target.closest('.square'), true));
+}
+
+// Snakes and ladders are drawn in board units, so on a big screen they'd grow
+// as fat as the squares. Past phone size they slim down (the pawns and markers
+// do the same in style.css), which leaves more of the board showing.
+function pieceScale() {
+  const size = innerEl.clientWidth;
+  return size ? Math.max(0.76, Math.min(1, 0.58 + 200 / size)) : 1;
+}
+
+function drawConnections() {
+  const scale = pieceScale();
+  if (Math.abs(scale - drawnScale) < 0.02) return;
+  drawnScale = scale;
+  const at = (sq) => squareCenter(sq);
+  const ladders = BoardData.LADDERS.map((l) => `<g>${drawLadder(at(l.from), at(l.to), 1.7 * scale)}</g>`).join('');
+  const snakes = BoardData.SNAKES
+    .map((s, i) => `<g>${drawSnake(at(s.from), at(s.to), snakeStyle(s, i, BoardData.SNAKES), { delay: (i * 0.9) % 5, scale })}</g>`)
+    .join('');
+  connectionsEl.style.setProperty('--slim', scale.toFixed(2));
+  connectionsEl.innerHTML = ladders + snakes;
+}
+
+export function watchBoardSize() {
+  new ResizeObserver(() => { if (innerEl && innerEl.clientWidth) drawConnections(); }).observe(el('board'));
 }
 
 // ---------------------------------------------------------------- square info
@@ -121,12 +146,14 @@ function placeToken(player, idx, square, shift = 0) {
 export function renderTokens(state) {
   const bySquare = {};
   ['host', 'guest'].forEach((player) => state.players[player].tokens.forEach((sq, idx) => {
-    (bySquare[sq] = bySquare[sq] || []).push({ player, idx });
+    if (state.quick && idx === 1) return tokenEls[tokenKey(player, idx)].classList.add('hidden');
+    return (bySquare[sq] = bySquare[sq] || []).push({ player, idx });
   }));
   Object.entries(bySquare).forEach(([sq, list]) => list.forEach(({ player, idx }, i) => {
     const spread = Number(sq) === 0 || list.length === 1 ? 0 : (i - (list.length - 1) / 2) * 3.4;
     placeToken(player, idx, Number(sq), spread);
     tokenEls[tokenKey(player, idx)].classList.toggle('home', Number(sq) === BoardData.LAST_SQUARE);
+    tokenEls[tokenKey(player, idx)].classList.remove('hidden');
   }));
 }
 
@@ -148,7 +175,8 @@ export function highlightTokens(list) {
 // with the route drawn behind it and a dashed line on to the ladder/snake end.
 export function showChoices(previews, player, onPick) {
   clearChoices();
-  const used = {};
+  // Two pawns that would land on the same square share it, one above the other.
+  const sharing = (p) => previews.some((q) => q !== p && q.landing === p.landing);
   let trails = '';
   previews.forEach((p, i) => {
     const route = [squareCenter(p.from, player, p.tokenIndex)];
@@ -157,15 +185,15 @@ export function showChoices(previews, player, onPick) {
     trails += `<g class="trail ${player}" data-choice="${i}">${line(route, 'trail-edge')}${line(route, 'trail-walk')}${p.to !== p.landing ? line([squareCenter(p.landing), squareCenter(p.to)], 'trail-jump') : ''}</g>`;
 
     const c = squareCenter(p.landing);
-    const stack = (used[p.landing] = (used[p.landing] || 0) + 1);
     const good = p.type === 'ladder' || p.captures || p.finishes || p.card;
     const bad = (p.type === 'snake' && !p.shielded) || p.risk >= 0.5;
     const btn = document.createElement('button');
     btn.type = 'button';
-    btn.className = `choice-marker ${player} idx-${p.tokenIndex} ${bad ? 'bad' : good ? 'good' : ''}`;
+    btn.className = `choice-marker ${player} idx-${p.tokenIndex} ${bad ? 'bad' : good ? 'good' : ''}${sharing(p) ? ` shared-${p.tokenIndex}` : ''}`;
     btn.dataset.choice = String(i);
-    btn.style.left = `${c.x + (stack - 1) * 3.6}%`;
-    btn.style.top = `${c.y - (stack - 1) * 2.4}%`;
+    btn.style.left = `${c.x}%`;
+    // On the bottom row a pair moves up a little, clear of the pawns at Start.
+    btn.style.top = `${sharing(p) && c.y > 90 ? c.y - 3 : c.y}%`;
     btn.setAttribute('aria-label', `Move token ${p.tokenIndex + 1} with the ${p.die} to ${p.to}`);
     btn.innerHTML = Icon.diceFace(p.die);
     btn.disabled = !!p.disabled;
@@ -202,6 +230,10 @@ export function enterTrapPlacementMode(isEligible, onPick) {
     if (!isEligible(sq)) continue;
     squareEls[sq].classList.add('trap-target');
     squareEls[sq].onclick = () => onPick(sq);
+    squareEls[sq].tabIndex = 0;
+    squareEls[sq].setAttribute('role', 'button');
+    squareEls[sq].setAttribute('aria-label', `Square ${sq}`);
+    squareEls[sq].onkeydown = (e) => { if (e.key === 'Enter') onPick(sq); };
   }
 }
 
@@ -209,10 +241,13 @@ export function exitTrapPlacementMode() {
   Object.values(squareEls).forEach((node) => {
     node.classList.remove('trap-target');
     node.onclick = null;
+    node.onkeydown = null;
+    ['tabindex', 'role', 'aria-label'].forEach((name) => node.removeAttribute(name));
   });
 }
 
 // Your own traps show exactly; the opponent's only as a striped warning zone.
+// With no player (nobody should be looking) every trap is just a zone.
 export function renderTraps(state, myPlayer) {
   tokensLayerEl.querySelectorAll('.trap-marker').forEach((n) => n.remove());
   const zones = [];

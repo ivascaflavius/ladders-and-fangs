@@ -17,6 +17,9 @@ const DEFAULTS = {
   aiDifficulty: 'normal', // 'easy' | 'normal' | 'hard'
   boardId: BoardData.DEFAULT_BOARD_ID,
   tutorialDone: false,
+  quickMatch: false,
+  soloTimer: false, // online matches always run the turn timer
+  rivalName: '',
 };
 
 function randomSuffix() {
@@ -127,12 +130,40 @@ function setAiDifficulty(level) {
 // (vs-computer, or hosting) — a joined multiplayer match always uses
 // whatever board the host picked, regardless of this setting.
 function getBoardId() {
-  return BoardData.isValidBoardId(state.boardId) ? state.boardId : BoardData.DEFAULT_BOARD_ID;
+  return state.boardId === BoardData.RANDOM_BOARD_ID || BoardData.isValidBoardId(state.boardId) ? state.boardId : BoardData.DEFAULT_BOARD_ID;
 }
 
 function setBoardId(id) {
-  if (!BoardData.isValidBoardId(id)) return;
+  if (id !== BoardData.RANDOM_BOARD_ID && !BoardData.isValidBoardId(id)) return;
   state.boardId = id;
+  persist();
+}
+
+function isQuickMatch() {
+  return !!state.quickMatch;
+}
+
+function setQuickMatch(on) {
+  state.quickMatch = !!on;
+  persist();
+}
+
+function isSoloTimerOn() {
+  return !!state.soloTimer;
+}
+
+function setSoloTimerOn(on) {
+  state.soloTimer = !!on;
+  persist();
+}
+
+// The second player's name in pass-and-play.
+function getRivalName() {
+  return (state.rivalName || '').trim();
+}
+
+function setRivalName(name) {
+  state.rivalName = (name || '').trim();
   persist();
 }
 
@@ -177,6 +208,12 @@ const Settings = {
   setAiDifficulty,
   getBoardId,
   setBoardId,
+  isQuickMatch,
+  setQuickMatch,
+  isSoloTimerOn,
+  setSoloTimerOn,
+  getRivalName,
+  setRivalName,
   isTutorialDone,
   setTutorialDone,
   onChange,

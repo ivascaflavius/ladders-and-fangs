@@ -1,6 +1,6 @@
 # Ladders & Fangs
 
-A strategy twist on Snakes & Ladders, playable P2P with a friend — no server required.
+A strategy twist on Snakes & Ladders. Play a friend online (P2P, no server), share one device, take on the computer, or try the daily challenge. Installable, and everything except online play works offline.
 
 **Play now:** https://ivascaflavius.github.io/ladders-and-fangs/
 
@@ -16,10 +16,32 @@ A strategy twist on Snakes & Ladders, playable P2P with a friend — no server r
   - **Swap** — instead of rolling, trade places between one of your pawns and a rival's. Finished pawns are locked.
   - **Double** — after rolling, use *both* dice and pass none on.
   - **Trap** — free to play before rolling. Hide it on an ordinary empty square; a rival who lands there is knocked back **12**. They see a striped six-square zone that contains it, never the exact square. Shield doesn't stop it.
+  - **Reroll** — after rolling, throw both dice again (even one you were passed).
+  - **Flip** — after rolling, turn one die to its opposite face: 1 and 6, 2 and 5, 3 and 4.
 
 Every option shows what it does before you commit: ladder, fang, capture, card, trap zone, the die it leaves behind, and the **risk** — the exact chance of being captured next turn, counting the die you'd hand over. You can tap the option or its marker on the board.
 
 **Learn to play** on the menu starts a guided first match: seven scripted turns, then you play on against Easy.
+
+### Match length
+
+**Full** is two pawns each. **Quick** is one pawn each and takes about half as many turns. Pick it when you start or host a match.
+
+### Daily challenge
+
+One generated board a day. Everyone gets the same dice on the same turn, against the same Normal computer (`js/daily.js`, `js/rng.js`). Your first finished attempt is the one that counts, and you can share it as text. It has its own save, so other matches don't disturb it.
+
+### Two players, one device
+
+Take turns on the same screen. If the next player has a hidden trap, the board is covered until they take the device. These matches don't count towards your stats.
+
+### Picking up where you left off
+
+Matches against the computer, on one device and the daily are saved after every move (`js/solo-save.js`). Close the tab or leave, then use **Continue match** on the menu. Starting a new match replaces the saved one.
+
+### Keyboard
+
+Space rolls, 1–9 pick a move, Q and W play a card, Esc cancels or pauses.
 
 ### Host or Join
 
@@ -28,6 +50,7 @@ Every option shows what it does before you commit: ladder, fang, capture, card, 
 - The **host's** board choice (see [Boards](#boards) below) is the one used for the match — a joining guest's own pick is ignored.
 - No accounts, no server: connections are made peer-to-peer over WebRTC via [Trystero](https://github.com/dmotz/trystero).
 - When your opponent's connection drops mid-match, you'll see a reconnect toast the moment they (or you, after a refresh) come back — not just a disconnect notice.
+- The speech-bubble button sends one of six preset reactions.
 - **Rematch** on the game-over screen starts a fresh match without a trip back to the main menu. In a P2P match the host is authoritative for starting it (a guest's click just asks the host to).
 
 ### Play vs Computer
@@ -37,12 +60,13 @@ Every option shows what it does before you commit: ladder, fang, capture, card, 
   - **Easy** moves furthest forward, ignores danger and sometimes just guesses.
   - **Normal** weighs progress, captures and risk, with an occasional lapse.
   - **Hard** also plays out your best reply to each option, including what you could do with the die it hands you.
-- In simulation Normal beats Easy about 81-86% of the time and Hard beats Normal about 62-67%, depending on the board.
+- In simulation (1,000 full matches per board) Normal beats Easy about 84-87% of the time and Hard beats Normal about 59-65%, depending on the board. Quick matches are closer: 65-67% and 59-64%.
 
 ## Theme, sound & settings
 
 - **Dark Theme** toggle (on by default), with a light version of every board.
 - **Effects** and **Music** have separate volume sliders; **Sound** mutes everything. All audio is synthesised in the browser. The music has a mood per board and tenses up as someone nears 100.
+- The 40-second **turn timer** always runs online. It's off by default in local matches; switch it on in Settings.
 - If a match tab is backgrounded while it's your turn to roll, the tab title flashes ("🎲 Your turn!").
 
 ### Boards
@@ -52,8 +76,19 @@ Picked when you start or host a match, each with its own scenery and the same sh
 - **Jungle** (`classic`) — long climbs and one monster snake
 - **Temple** (`crossfire`) — short hops, steady pace
 - **Volcano** (`switchback`) — fangs right before the finish
+- **Random** — a new board every match, generated from its id (`js/board-gen.js`) and only accepted if it plays about as long as the three above
 
 In a P2P match the host's board is used — see [Host or Join](#host-or-join).
+
+## Screen sizes
+
+- **Phones and upright tablets:** one slim row for both players, the board as wide as the screen allows, and the choices below in a fixed area, so the board never changes size mid-match.
+- **Wide screens:** the board takes the full height. Players and a live event log sit on the left, choices on the right, and both columns scale up on big monitors.
+- Pawns, markers, snakes and ladders grow more slowly than the squares, so they don't crowd a large board.
+
+## Match recap
+
+The game-over screen charts who was ahead after every turn and names the turn that swung the match most (`js/recap.js`).
 
 ## Match stats
 
@@ -83,6 +118,8 @@ This covers the dice, finishing, landing effects, every card, trap zones, that m
 
 `tests/board-data.test.js` covers the board registry itself: switching boards, the unknown-id fallback, and a fairness invariant check (8 ladders/8 snakes/8 card squares, no square doing double duty) run against every predefined board.
 
+`tests/recap.test.js` covers the match recap and the daily result. `tests/offline.test.js` checks that the service worker's file list is complete, so **a new file in `js/` has to be added to `sw.js`**.
+
 `tests/stats.test.js` covers `stats.js`'s per-board breakdown (a tiny in-memory `localStorage` shim stands in, since `node:test` doesn't provide one) — games/wins tracked independently per board, the classic-board fallback when a match has no `boardId`, and backward compatibility with stats saved before this feature existed.
 
 ## Tech stack
@@ -95,8 +132,11 @@ This covers the dice, finishing, landing effects, every card, trap zones, that m
 
 - `js/game.js` — pure rules engine (reducer, no DOM/network/Math.random inside `reduce()`)
 - `js/board-data.js` — the board layout registry (ladders, snakes, card squares) for all predefined boards; `setBoard(id)` swaps the active one in place
+- `js/board-gen.js` — generated boards; `js/rng.js` — the one source of randomness, which can be seeded
 - `js/ai.js` — heuristic single-player opponent
 - `js/main.js` — app bootstrap, network wiring, turn-by-turn glue between rules and rendering
+- `js/daily.js`, `js/solo-save.js`, `js/recap.js`, `js/keyboard.js` — daily challenge, resuming local matches, match recap, shortcuts
+- `sw.js`, `manifest.webmanifest`, `icons/` — install and offline play
 - `js/tutorial.js` — the scripted opening of the guided first match
 - `js/ui.js` — barrel module for the rendering submodules below, plus the HUD: players, choice panel, card hand, event log, toasts, match setup, stats
   - `js/board-render.js` — the board: tiles, pawns, move markers, traps, move-trace animation
@@ -112,11 +152,11 @@ This covers the dice, finishing, landing effects, every card, trap zones, that m
 
 ## Known limitations
 
-- Both players need the same version of the game. A tab still running the old one-die version can't join a new room (they use separate room namespaces), so refresh if a code isn't found.
+- Both players need the same version of the game. A tab still running an older version can't join a new room (they use separate room namespaces), so refresh if a code isn't found.
 - If **both** players refresh or close their tab at the same time, the in-progress match state is lost (only the still-connected peer can re-sync a rejoining one).
 - Both players need to keep their tab open and connected for the match to continue; there's no way to resume a match later from a completely different device/session.
 - Direct P2P (WebRTC) connections may occasionally fail to establish, or drop mid-game, on very restrictive networks (e.g. some corporate firewalls, symmetric NATs, or certain cellular/carrier NATs) since this project uses no TURN relay server — only STUN, which can't always broker a connection through the strictest NATs. This has been observed more often on iOS Safari than other browsers. Multiple public STUN servers are configured to improve the odds, but there's no fallback relay if all else fails.
-- Boards are picked from a small predefined set (see `js/board-data.js`), not randomly generated.
+- The daily challenge is scored on each player's own device, so a shared result is taken on trust.
 
 ## License
 

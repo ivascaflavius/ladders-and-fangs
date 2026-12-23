@@ -10,6 +10,8 @@ import { Icon } from './icons.js';
 import { showScreen } from './screens.js';
 import { pawnSvg } from './art.js';
 import { renderRecap } from './recap.js';
+import { APP_VERSION } from './version.js';
+import { T, LANGUAGES } from './text.js';
 
 const el = (id) => document.getElementById(id);
 
@@ -79,15 +81,15 @@ function renderGameOverTokenRow(label, rowClass, player, tokens, quick) {
 // `state` and `viewer` are for the recap chart, drawn from the viewer's side.
 export function showGameOver(didWin, myName, winnerName, stats, state, viewer) {
   renderRecap(el('game-over-recap'), state, viewer);
-  const [mine, theirs] = stats.shared ? [state.players[viewer].name, state.players[viewer === 'host' ? 'guest' : 'host'].name].map(escapeHtml) : ['you', 'opponent'];
+  const [mine, theirs] = stats.shared ? [state.players[viewer].name, state.players[viewer === 'host' ? 'guest' : 'host'].name].map(escapeHtml) : [T.over.you, T.over.opponent];
   el('game-over-title').innerHTML = didWin
-    ? `You Win! <span class="inline-icon">${Icon.trophy}</span>`
-    : escapeHtml(`${winnerName} Wins`);
+    ? `${T.over.youWin} <span class="inline-icon">${Icon.trophy}</span>`
+    : escapeHtml(T.over.wins(winnerName));
 
   const tokensEl = el('game-over-tokens');
   if (stats && stats.winnerTokens && stats.loserTokens) {
     tokensEl.innerHTML =
-      renderGameOverTokenRow(`${winnerName} (Winner)`, 'winner', stats.winnerPlayer, stats.winnerTokens, state.quick) +
+      renderGameOverTokenRow(T.over.winner(winnerName), 'winner', stats.winnerPlayer, stats.winnerTokens, state.quick) +
       renderGameOverTokenRow(stats.loserName, 'loser', stats.loserPlayer, stats.loserTokens, state.quick);
   } else {
     tokensEl.innerHTML = '';
@@ -97,19 +99,19 @@ export function showGameOver(didWin, myName, winnerName, stats, state, viewer) {
   if (stats) {
     const extraRows = [];
     if (stats.longestSlide > 0) {
-      extraRows.push(`<div class="game-over-stat-row"><span><span class="game-over-stat-icon">${Icon.snake}</span>Longest slide</span><strong>${stats.longestSlide}</strong></div>`);
+      extraRows.push(`<div class="game-over-stat-row"><span><span class="game-over-stat-icon">${Icon.snake}</span>${T.over.slide}</span><strong>${stats.longestSlide}</strong></div>`);
     }
     if (stats.longestClimb > 0) {
-      extraRows.push(`<div class="game-over-stat-row"><span><span class="game-over-stat-icon">${Icon.ladder}</span>Longest climb</span><strong>${stats.longestClimb}</strong></div>`);
+      extraRows.push(`<div class="game-over-stat-row"><span><span class="game-over-stat-icon">${Icon.ladder}</span>${T.over.climb}</span><strong>${stats.longestClimb}</strong></div>`);
     }
     if (stats.trapsSprungTotal > 0) {
-      extraRows.push(`<div class="game-over-stat-row"><span><span class="game-over-stat-icon">${Icon.trap}</span>Traps sprung</span><strong>${stats.trapsSprungTotal}</strong></div>`);
+      extraRows.push(`<div class="game-over-stat-row"><span><span class="game-over-stat-icon">${Icon.trap}</span>${T.over.traps}</span><strong>${stats.trapsSprungTotal}</strong></div>`);
     }
     statsEl.innerHTML = `
-      <div class="game-over-stat-row"><span><span class="game-over-stat-icon">${Icon.stopwatch}</span>Match time</span><strong>${formatDuration(stats.durationMs)}</strong></div>
-      <div class="game-over-stat-row"><span><span class="game-over-stat-icon">${Icon.refresh}</span>Turns played</span><strong>${stats.turns}</strong></div>
-      <div class="game-over-stat-row"><span><span class="game-over-stat-icon">${Icon.card}</span>Power-ups used (${mine})</span><strong>${stats.myCardsPlayed}</strong></div>
-      <div class="game-over-stat-row"><span><span class="game-over-stat-icon">${Icon.card}</span>Power-ups used (${theirs})</span><strong>${stats.oppCardsPlayed}</strong></div>
+      <div class="game-over-stat-row"><span><span class="game-over-stat-icon">${Icon.stopwatch}</span>${T.over.time}</span><strong>${formatDuration(stats.durationMs)}</strong></div>
+      <div class="game-over-stat-row"><span><span class="game-over-stat-icon">${Icon.refresh}</span>${T.over.turns}</span><strong>${stats.turns}</strong></div>
+      <div class="game-over-stat-row"><span><span class="game-over-stat-icon">${Icon.card}</span>${T.over.cardsUsed(mine)}</span><strong>${stats.myCardsPlayed}</strong></div>
+      <div class="game-over-stat-row"><span><span class="game-over-stat-icon">${Icon.card}</span>${T.over.cardsUsed(theirs)}</span><strong>${stats.oppCardsPlayed}</strong></div>
       ${extraRows.join('')}
     `;
   } else {
@@ -146,7 +148,7 @@ export function spawnConfetti(count = 46) {
 // Covers the board so the next player's hidden traps aren't shown to the
 // person who just played.
 export function showHandover(name, onReady) {
-  el('handover-title').textContent = `Pass to ${name}`;
+  el('handover-title').textContent = T.handover.title(name);
   el('btn-handover').onclick = () => { hideOverlay('handover-overlay'); onReady(); };
   el('handover-overlay').classList.remove('hidden');
 }
@@ -193,6 +195,7 @@ export function closeHowToPlay() {
 
 // ---------------------------------------------------------------- about
 export function openAboutModal() {
+  el('about-version').textContent = T.about.version(APP_VERSION);
   el('about-modal').classList.remove('hidden');
 }
 
@@ -213,6 +216,7 @@ export function closeLogModal() {
 
 export function openSettingsModal() {
   el('settings-name').value = Settings.getPlayerName();
+  el('settings-language').value = Settings.getLanguage();
   el('settings-sound').checked = Settings.isSoundOn();
   el('settings-volume').value = String(Settings.getVolume());
   el('settings-music').value = String(Settings.getMusicVolume());
@@ -227,6 +231,8 @@ export function closeSettingsModal() {
 }
 
 export function bindSettingsInputs(applyTheme) {
+  el('settings-language').innerHTML = Object.entries(LANGUAGES).map(([id, name]) => `<option value="${id}">${name}</option>`).join('');
+  el('settings-language').addEventListener('change', (e) => Settings.setLanguage(e.target.value));
   el('settings-name').addEventListener('change', (e) => Settings.setPlayerName(e.target.value));
   el('settings-sound').addEventListener('change', (e) => Settings.setSoundOn(e.target.checked));
   el('settings-volume').addEventListener('input', (e) => Settings.setVolume(e.target.value));

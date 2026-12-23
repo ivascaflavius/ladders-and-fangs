@@ -4,11 +4,13 @@
 // through this module rather than touching localStorage directly.
 
 import BoardData from './board-data.js';
+import { T, LANGUAGES, deviceLanguage } from './text.js';
 
 const STORAGE_KEY = 'laddersAndFangs.settings.v1';
 
 const DEFAULTS = {
   playerName: '',
+  language: '', // empty follows the device
   soundOn: true,
   hapticsOn: true,
   themeDark: true,
@@ -56,7 +58,7 @@ function getPlayerName() {
   }
   // Generate the fallback name once and persist it, so it stays stable
   // across repeated calls (e.g. re-sent on every reconnect) and reloads.
-  const fallback = `Player${randomSuffix()}`;
+  const fallback = `${T.player}${randomSuffix()}`;
   state.playerName = fallback;
   persist();
   return fallback;
@@ -64,6 +66,16 @@ function getPlayerName() {
 
 function setPlayerName(name) {
   state.playerName = (name || '').trim();
+  persist();
+}
+
+function getLanguage() {
+  return Object.hasOwn(LANGUAGES, state.language) ? state.language : deviceLanguage();
+}
+
+function setLanguage(id) {
+  if (!Object.hasOwn(LANGUAGES, id)) return;
+  state.language = id;
   persist();
 }
 
@@ -194,6 +206,8 @@ function vibrate(pattern) {
 const Settings = {
   getPlayerName,
   setPlayerName,
+  getLanguage,
+  setLanguage,
   isSoundOn,
   setSoundOn,
   isHapticsOn,

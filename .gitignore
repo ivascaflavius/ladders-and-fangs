@@ -1,0 +1,19 @@
+# IntelliJ IDEA
+.idea/
+*.iml
+*.iws
+*.ipr
+out/
+
+# macOS
+.DS_Store
+
+# Node (tests and local tools only; the game has no build step)
+node_modules/
+npm-debug.log*
+
+# Pictures of failed browser tests
+tests/out/
+
+# Pictures and notes from AI sessions
+Claude outputs/

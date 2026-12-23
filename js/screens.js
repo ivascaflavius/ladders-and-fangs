@@ -10,6 +10,7 @@ const SCREEN_IDS = [
   'screen-join-enter',
   'screen-join-connecting',
   'screen-join-timeout',
+  'screen-version',
   'screen-game',
   'screen-pause',
   'screen-game-over',

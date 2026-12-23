@@ -4,6 +4,7 @@
 // attempt is the one that counts.
 
 import { buildRecap } from './recap.js';
+import { T, getLanguage } from './text.js';
 
 const STORAGE_KEY = 'laddersAndFangs.daily.v1';
 const GAME_URL = 'https://ivascaflavius.github.io/ladders-and-fangs/';
@@ -19,7 +20,7 @@ export const dailyBoardId = (date) => `random-d${date.replace(/-/g, '')}`;
 
 export function prettyDate(date) {
   const [y, m, d] = date.split('-').map(Number);
-  return new Date(y, m - 1, d).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
+  return new Date(y, m - 1, d).toLocaleDateString(getLanguage() === 'en' ? undefined : getLanguage(), { day: 'numeric', month: 'short' });
 }
 
 export function getDailyResult(date) {
@@ -64,5 +65,5 @@ export function recordDailyResult(result) {
 }
 
 export function shareText(result) {
-  return `Ladders & Fangs daily, ${prettyDate(result.date)}\n${result.won ? 'Won' : 'Lost'} in ${result.turns} turns, ${result.captures} capture${result.captures === 1 ? '' : 's'}\n${result.strip}\n${GAME_URL}`;
+  return `${T.share(prettyDate(result.date), result.won, result.turns, result.captures)}\n${result.strip}\n${GAME_URL}`;
 }

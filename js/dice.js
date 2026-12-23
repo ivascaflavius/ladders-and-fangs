@@ -2,6 +2,7 @@
 // The two 3D dice in the footer tray. Slot 0 is where a die passed over by
 // the opponent waits; fresh dice tumble in.
 
+import { T } from './text.js';
 import { playDieTick, playSound, haptic, sleep } from './audio.js';
 
 const el = (id) => document.getElementById(id);
@@ -56,8 +57,8 @@ export function renderDice(state) {
     const value = values[i];
     const waiting = !state.dice && !!value;
     slot.root.className = `die-slot ${value ? '' : 'empty'} ${waiting ? 'waiting' : ''}`;
-    slot.caption.textContent = waiting ? 'passed' : '';
-    slot.root.setAttribute('aria-label', value ? `Die showing ${value}` : 'No die');
+    slot.caption.textContent = waiting ? T.game.passed : '';
+    slot.root.setAttribute('aria-label', value ? T.game.dieShowing(value) : T.game.noDie);
     if (value) settle(slot, value);
   });
 }

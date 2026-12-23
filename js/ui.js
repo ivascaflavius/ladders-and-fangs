@@ -10,8 +10,8 @@ import BoardData from './board-data.js';
 import Settings from './settings.js';
 import Stats from './stats.js';
 import { Icon } from './icons.js';
-import { CARD_META } from './card-meta.js';
-import { CARD_TYPES } from './game.js';
+import { cardMeta } from './card-meta.js';
+import { T, logText } from './text.js';
 import { pawnSvg, boardPreview, randomPreview, menuHero } from './art.js';
 import { renderScene } from './scene.js';
 import { highlightChoice } from './board-render.js';
@@ -70,22 +70,22 @@ export function bindSettingsInputs() {
 // `shared` is pass-and-play: nobody is "you", so names do all the work.
 export function renderHeader(state, myPlayer, oppPlayer, shared = false) {
   const turnEl = el('turn-indicator');
-  if (state.phase === 'game-over') turnEl.textContent = 'Game over';
-  else if (shared) turnEl.textContent = `${state.players[state.turn].name}’s turn`;
-  else if (state.turn === myPlayer) turnEl.textContent = 'Your turn';
-  else turnEl.innerHTML = `${escapeHtml(state.players[state.turn].name)}'s turn<span class="inline-dots">...</span>`;
+  if (state.phase === 'game-over') turnEl.textContent = T.game.over;
+  else if (shared) turnEl.textContent = T.game.turnOf(state.players[state.turn].name);
+  else if (state.turn === myPlayer) turnEl.textContent = T.game.yourTurn;
+  else turnEl.innerHTML = `${T.game.turnOf(escapeHtml(state.players[state.turn].name))}<span class="inline-dots">...</span>`;
 
   // Colours follow the host/guest role, so a player is the same colour on
   // both screens. Both hands are open: knowing a Swap is coming is part of it.
-  [['chip-me', myPlayer, shared ? '' : ' (you)'], ['chip-opp', oppPlayer, '']].forEach(([id, player, suffix]) => {
+  [['chip-me', myPlayer, shared ? '' : T.game.you], ['chip-opp', oppPlayer, '']].forEach(([id, player, suffix]) => {
     const { name, tokens, cards } = state.players[player];
     const chip = el(id);
     chip.className = `player-chip ${player}${state.turn === player ? ' active-turn' : ''}`;
     chip.innerHTML = `<span class="chip-name">${escapeHtml(name)}${suffix}</span>
       <span class="chip-tokens">${(state.quick ? tokens.slice(0, 1) : tokens).map((sq, i) => `<span>${pawnSvg(player, i)}${sq === BoardData.LAST_SQUARE ? Icon.lock : sq || '–'}</span>`).join('')}</span>
-      <span class="chip-cards">${cards.map((c) => `<span title="${CARD_META[c].label}">${CARD_META[c].icon}</span>`).join('')}</span>`;
+      <span class="chip-cards">${cards.map((c) => `<span title="${cardMeta(c).label}">${cardMeta(c).icon}</span>`).join('')}</span>`;
   });
-  el('stat-turn').textContent = `Turn ${state.stats.turns + 1}`;
+  el('stat-turn').textContent = T.game.turn(state.stats.turns + 1);
 }
 
 // Subtle colored glow around the game screen's edges echoing whose turn it
@@ -138,20 +138,20 @@ export function showPanel({ prompt, coach = false, options = [], cancel = null }
 }
 
 const die = (n) => `<span class="die-glyph">${Icon.diceFace(n)}</span>`;
-const place = (sq) => (sq === 0 ? 'Start' : sq);
+const place = (sq) => (sq === 0 ? T.start : sq);
 const tag = (cls, html) => `<span class="tag ${cls}">${html}</span>`;
 
 function moveTags(p) {
   const tags = [];
-  if (p.finishes) tags.push(tag('good', 'Home!'));
-  if (p.captures) tags.push(tag('good', 'Captures'));
-  if (p.type === 'ladder') tags.push(tag('good', 'Ladder'));
-  if (p.card) tags.push(tag('card', 'Card'));
-  if (p.type === 'snake') tags.push(p.shielded ? tag('card', 'Fang · Shield ready') : tag('bad', 'Fang'));
-  if (p.bounced) tags.push(tag('', 'Bounces'));
-  if (p.inTrapZone) tags.push(tag('bad', 'Trap zone'));
-  if (p.risk > 0) tags.push(tag(p.risk >= 0.5 ? 'bad' : 'warn', `Risk ${Math.round(p.risk * 100)}%`));
-  if (p.leaves) tags.push(tag('leaves', `Leaves ${die(p.leaves)}`));
+  if (p.finishes) tags.push(tag('good', T.tags.home));
+  if (p.captures) tags.push(tag('good', T.tags.captures));
+  if (p.type === 'ladder') tags.push(tag('good', T.tags.ladder));
+  if (p.card) tags.push(tag('card', T.tags.card));
+  if (p.type === 'snake') tags.push(p.shielded ? tag('card', T.tags.fangShield) : tag('bad', T.tags.fang));
+  if (p.bounced) tags.push(tag('', T.tags.bounces));
+  if (p.inTrapZone) tags.push(tag('bad', T.tags.trapZone));
+  if (p.risk > 0) tags.push(tag(p.risk >= 0.5 ? 'bad' : 'warn', T.tags.risk(Math.round(p.risk * 100))));
+  if (p.leaves) tags.push(tag('leaves', T.tags.leaves(die(p.leaves))));
   return tags.join('');
 }
 
@@ -166,7 +166,7 @@ export function moveOption(p, player, index, onPick) {
 }
 
 export function cardOption(cardType, onPick) {
-  const meta = CARD_META[cardType];
+  const meta = cardMeta(cardType);
   return { cls: 'option-card', html: `<span class="option-main">${meta.icon}<b>${meta.label}</b></span><span class="option-desc">${meta.desc}</span>`, onPick };
 }
 
@@ -179,7 +179,7 @@ export function swapOption(myPlayer, oppPlayer, myIdx, oppIdx, myPos, oppPos, on
 }
 
 export function flipOption(from, to, onPick) {
-  return { html: `<span class="option-main">${die(from)}<span>→</span>${die(to)}<span>Turn the ${from} into a <b>${to}</b></span></span>`, onPick };
+  return { html: `<span class="option-main">${die(from)}<span>→</span>${die(to)}<span>${T.prompt.flipTo(from, to)}</span></span>`, onPick };
 }
 
 // The random pick when time runs out: a highlight cycles and slows to a stop.
@@ -255,41 +255,19 @@ export function renderCardHand(state, myPlayer, playable, onPlayCard) {
   const cards = state.players[myPlayer].cards;
   el('card-hand').querySelectorAll('.card-slot').forEach((slot, i) => {
     const type = cards[i];
-    const meta = CARD_META[type];
+    const meta = type && cardMeta(type);
     slot.className = `card-slot${type ? ' filled' : ''}${type && playable.includes(type) ? ' playable' : ''}`;
     slot.innerHTML = type ? `${meta.icon}<small>${meta.label}</small>` : '';
     slot.disabled = !type;
-    slot.title = type ? `${meta.label}: ${meta.desc}` : 'Empty card slot';
+    slot.title = type ? `${meta.label}: ${meta.desc}` : T.game.emptySlot;
     slot.onclick = type ? () => onPlayCard(type) : null;
   });
 }
 
-export const CARD_HINTS = {
-  [CARD_TYPES.SHIELD]: 'Shield: you’ll be asked when a snake bites',
-  [CARD_TYPES.SWAP]: 'Swap: play it at the start of your turn, instead of rolling',
-  [CARD_TYPES.DOUBLE_MOVE]: 'Double: roll first, then play it to use both dice',
-  [CARD_TYPES.REROLL]: 'Reroll: roll first, then play it to throw both dice again',
-  [CARD_TYPES.FLIP]: 'Flip: roll first, then play it to turn a die over',
-  [CARD_TYPES.TRAP]: 'Trap: play it at the start of your turn, then roll as usual',
-};
-
 // ---------------------------------------------------------------- match setup
-const DIFFICULTIES = [
-  ['easy', 'Easy', 'Rushes ahead, misses danger'],
-  ['normal', 'Normal', 'Plays sensibly, slips up'],
-  ['hard', 'Hard', 'Thinks a turn ahead'],
-];
-
-const LENGTHS = [
-  [false, 'Full match', 'Two pawns each'],
-  [true, 'Quick match', 'One pawn each, half the time'],
-];
-
-const SETUP_TITLES = { host: 'Host a game', computer: 'Play vs Computer', local: 'Two players, one device' };
-
 export function renderSetup(mode) {
-  el('setup-title').textContent = SETUP_TITLES[mode];
-  el('btn-setup-start').textContent = mode === 'host' ? 'Create room' : 'Start match';
+  el('setup-title').textContent = T.setup.titles[mode];
+  el('btn-setup-start').textContent = mode === 'host' ? T.setup.createRoom : T.setup.start;
   el('setup-difficulty').classList.toggle('hidden', mode !== 'computer');
   el('setup-rival').classList.toggle('hidden', mode !== 'local');
   el('setup-rival-name').value = Settings.getRivalName();
@@ -297,14 +275,15 @@ export function renderSetup(mode) {
 
   const boards = el('setup-boards');
   boards.innerHTML = '';
-  const random = { id: BoardData.RANDOM_BOARD_ID, name: 'Random', tagline: 'New every match' };
+  const random = { id: BoardData.RANDOM_BOARD_ID };
   [...BoardData.getBoardList(), random].forEach((board) => {
+    const [name, tagline] = T.boards[board.id];
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'board-option';
     btn.dataset.board = BoardData.getTheme(board.id); // scopes the theme's tile and ladder colours
     btn.setAttribute('aria-pressed', String(Settings.getBoardId() === board.id));
-    btn.innerHTML = `${board === random ? randomPreview() : boardPreview(board)}<b>${board.name}</b><small>${board.tagline}</small>`;
+    btn.innerHTML = `${board === random ? randomPreview() : boardPreview(board)}<b>${name}</b><small>${tagline}</small>`;
     btn.onclick = () => { Settings.setBoardId(board.id); applyScenery(board.id); refresh(); };
     boards.appendChild(btn);
   });
@@ -312,7 +291,7 @@ export function renderSetup(mode) {
   const segments = (id, choices, current, onPick) => {
     const row = el(id);
     row.innerHTML = '';
-    choices.forEach(([value, label, desc]) => {
+    choices.forEach(([value, [label, desc]]) => {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.setAttribute('aria-pressed', String(current === value));
@@ -321,8 +300,8 @@ export function renderSetup(mode) {
       row.appendChild(btn);
     });
   };
-  segments('setup-length', LENGTHS, Settings.isQuickMatch(), Settings.setQuickMatch);
-  segments('setup-levels', DIFFICULTIES, Settings.getAiDifficulty(), Settings.setAiDifficulty);
+  segments('setup-length', [[false, T.setup.full], [true, T.setup.quick]], Settings.isQuickMatch(), Settings.setQuickMatch);
+  segments('setup-levels', ['easy', 'normal', 'hard'].map((level) => [level, T.setup[level]]), Settings.getAiDifficulty(), Settings.setAiDifficulty);
 }
 
 export function renderMenuHero() {
@@ -348,7 +327,7 @@ export function renderLog(state) {
   for (let i = lastLogLen; i < state.log.length; i++) {
     const entry = state.log[i];
     const div = document.createElement('div');
-    const isTurn = entry.text.startsWith('Turn ');
+    const isTurn = entry.kind === 'turn';
     let className = isTurn ? 'log-entry log-entry-turn' : 'log-entry';
     // Turn headers ("Turn 4 — Flavius") name the player whose turn is
     // starting; color them by host/guest role (same mapping as the player
@@ -362,9 +341,9 @@ export function renderLog(state) {
     // out with a lock glyph, since that token is now locked in for good.
     if (/→ 100\b/.test(entry.text)) {
       div.classList.add('log-entry-lock');
-      div.innerHTML = `<span class="inline-icon">${Icon.lock}</span><span>${escapeHtml(entry.text)}</span>`;
+      div.innerHTML = `<span class="inline-icon">${Icon.lock}</span><span>${escapeHtml(logText(entry))}</span>`;
     } else {
-      div.textContent = entry.text;
+      div.textContent = logText(entry);
     }
     logEls().forEach((logEl, n) => logEl.appendChild(n ? div.cloneNode(true) : div));
   }
@@ -398,22 +377,22 @@ export function renderMenuStats(stats) {
   const panel = el('stats-modal-body');
   if (!panel) return;
   if (!stats || stats.gamesPlayed === 0) {
-    panel.innerHTML = `<div class="menu-stat-row"><span>No games played yet — go win one!</span></div>`;
+    panel.innerHTML = `<div class="menu-stat-row"><span>${T.stats.none}</span></div>`;
     return;
   }
   const winRate = Math.round((stats.wins / stats.gamesPlayed) * 100);
   const rows = [
-    [Icon.trophy, `${stats.gamesPlayed} games played — ${winRate}% win rate`],
+    [Icon.trophy, T.stats.played(stats.gamesPlayed, winRate)],
   ];
   if (stats.vsComputerGamesPlayed > 0) {
     const aiWinRate = Math.round((stats.vsComputerWins / stats.vsComputerGamesPlayed) * 100);
-    rows.push([Icon.computer, `${aiWinRate}% win rate vs AI`]);
+    rows.push([Icon.computer, T.stats.vsAi(aiWinRate)]);
   }
-  if (stats.longestSnakeSlide > 0) rows.push([Icon.snake, `Longest slide: ${stats.longestSnakeSlide} squares`]);
-  if (stats.longestLadderClimb > 0) rows.push([Icon.ladder, `Longest climb: ${stats.longestLadderClimb} squares`]);
-  if (stats.trapsSprungByMe > 0) rows.push([Icon.trap, `${stats.trapsSprungByMe} of your traps sprung`]);
-  if (stats.currentStreak >= 2) rows.push([Icon.fastForward, `Current win streak: ${stats.currentStreak}`]);
-  if (stats.bestStreak >= 2) rows.push([Icon.trophy, `Best win streak: ${stats.bestStreak}`]);
+  if (stats.longestSnakeSlide > 0) rows.push([Icon.snake, T.stats.slide(stats.longestSnakeSlide)]);
+  if (stats.longestLadderClimb > 0) rows.push([Icon.ladder, T.stats.climb(stats.longestLadderClimb)]);
+  if (stats.trapsSprungByMe > 0) rows.push([Icon.trap, T.stats.traps(stats.trapsSprungByMe)]);
+  if (stats.currentStreak >= 2) rows.push([Icon.fastForward, T.stats.streak(stats.currentStreak)]);
+  if (stats.bestStreak >= 2) rows.push([Icon.trophy, T.stats.bestStreak(stats.bestStreak)]);
 
   const rowsHtml = rows
     .map(([icon, text]) => `<div class="menu-stat-row"><span class="menu-stat-icon">${icon}</span><span>${escapeHtml(text)}</span></div>`)
@@ -422,14 +401,14 @@ export function renderMenuStats(stats) {
   const unlocked = Stats.getUnlockedAchievements(stats);
   const unlockedIds = new Set(unlocked.map((a) => a.id));
   const achievementsHtml = `
-    <div class="menu-stat-section-label">Achievements (${unlocked.length}/${Stats.ACHIEVEMENTS.length})</div>
+    <div class="menu-stat-section-label">${T.stats.achievements(unlocked.length, Stats.ACHIEVEMENTS.length)}</div>
     <div class="achievement-grid">
       ${Stats.ACHIEVEMENTS.map((a) => {
         const isUnlocked = unlockedIds.has(a.id);
         return `<div class="achievement-badge${isUnlocked ? ' unlocked' : ''}">
           <span class="achievement-badge-icon">${Icon[a.icon]}</span>
-          <span class="achievement-badge-label">${escapeHtml(a.label)}</span>
-          <span class="achievement-badge-desc">${escapeHtml(a.desc)}</span>
+          <span class="achievement-badge-label">${T.achievements[a.id][0]}</span>
+          <span class="achievement-badge-desc">${T.achievements[a.id][1]}</span>
         </div>`;
       }).join('')}
     </div>`;
@@ -439,19 +418,20 @@ export function renderMenuStats(stats) {
   // a complete roster rather than leaving the viewer wondering if a board
   // they haven't tried yet is even tracked.
   const byBoard = stats.byBoard || {};
-  const boardRowsHtml = [...BoardData.getBoardList(), { id: BoardData.RANDOM_BOARD_ID, name: 'Random' }]
-    .map(({ id, name }) => {
+  const boardRowsHtml = [...BoardData.getBoardList(), { id: BoardData.RANDOM_BOARD_ID }]
+    .map(({ id }) => {
+      const [name] = T.boards[id];
       const boardStats = byBoard[id];
       const text = boardStats && boardStats.gamesPlayed > 0
         ? (() => {
           const { gamesPlayed, wins } = boardStats;
           const winRatePct = Math.round((wins / gamesPlayed) * 100);
-          return `${name}: ${gamesPlayed} game${gamesPlayed === 1 ? '' : 's'} — ${winRatePct}% win rate`;
+          return T.stats.board(name, gamesPlayed, winRatePct);
         })()
-        : `${name}: Not yet played`;
+        : T.stats.boardNone(name);
       return `<div class="menu-stat-row"><span class="menu-stat-icon">${Icon.ladder}</span><span>${escapeHtml(text)}</span></div>`;
     })
     .join('');
 
-  panel.innerHTML = `${rowsHtml}<div class="menu-stat-section-label">By board</div>${boardRowsHtml}` + achievementsHtml;
+  panel.innerHTML = `${rowsHtml}<div class="menu-stat-section-label">${T.stats.byBoard}</div>${boardRowsHtml}` + achievementsHtml;
 }

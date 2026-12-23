@@ -7,6 +7,7 @@
 
 import { test, describe, after } from 'node:test';
 import assert from 'node:assert/strict';
+import { T } from '../js/text.js';
 import BoardData from '../js/board-data.js';
 import { averageTurns, generateBoard } from '../js/board-gen.js';
 
@@ -17,11 +18,11 @@ describe('default board', () => {
 });
 
 describe('getBoardList', () => {
-  test('lists all boards with id + name', () => {
+  test('lists all boards, each with a name', () => {
     const list = BoardData.getBoardList();
     const ids = list.map((b) => b.id).sort();
     assert.deepEqual(ids, ['classic', 'crossfire', 'switchback']);
-    list.forEach((b) => assert.equal(typeof b.name, 'string'));
+    list.forEach((b) => assert.equal(typeof T.boards[b.id][0], 'string'));
   });
 });
 

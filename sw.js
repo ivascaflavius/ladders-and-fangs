@@ -4,15 +4,20 @@
 // a match need the same one); the saved copy is only for when it can't be
 // reached. tests/offline.test.js checks that FILES is complete.
 
-const CACHE = 'ladders-and-fangs-v1';
+const CACHE = 'ladders-and-fangs-v2';
 const SLOW_NETWORK_MS = 4000;
-const FONT_HOSTS = ['fonts.googleapis.com', 'fonts.gstatic.com'];
 
 const FILES = [
   './',
   'index.html',
   'style.css',
   'manifest.webmanifest',
+  'fonts/baloo-2-latin-ext-wght-normal.woff2',
+  'fonts/baloo-2-latin-wght-normal.woff2',
+  'fonts/fredoka-latin-ext-wght-normal.woff2',
+  'fonts/fredoka-latin-wght-normal.woff2',
+  'fonts/nunito-latin-ext-wght-normal.woff2',
+  'fonts/nunito-latin-wght-normal.woff2',
   'icons/icon-180.png',
   'icons/icon-192.png',
   'icons/icon-512.png',
@@ -38,12 +43,17 @@ const FILES = [
   'js/settings.js',
   'js/solo-save.js',
   'js/stats.js',
+  'js/text.js',
+  'js/text/en.js',
+  'js/text/ro.js',
   'js/tutorial.js',
   'js/ui.js',
+  'js/updates.js',
+  'js/version.js',
 ];
 
 self.addEventListener('install', (event) => {
-  event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(FILES)).then(() => self.skipWaiting()));
+  event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(FILES.map((file) => new Request(file, { cache: 'no-cache' })))).then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', (event) => {
@@ -55,7 +65,9 @@ self.addEventListener('activate', (event) => {
 
 async function networkFirst(request) {
   const cache = await caches.open(CACHE);
-  const fresh = fetch(request).then((response) => {
+  // 'no-cache' asks the server whether the browser's own copy is still current;
+  // without it GitHub Pages files can be ten minutes old, and of mixed versions.
+  const fresh = fetch(request, { cache: 'no-cache' }).then((response) => {
     if (response.ok) cache.put(request, response.clone());
     return response;
   });
@@ -65,20 +77,21 @@ async function networkFirst(request) {
   return Promise.race([fresh.catch(() => saved), slow]);
 }
 
-// Fonts never change at a given address, so a saved one is as good as new.
+// Fonts never change, so a saved one is as good as new.
 async function savedFirst(request) {
   const cache = await caches.open(CACHE);
   const saved = await cache.match(request);
   if (saved) return saved;
   const response = await fetch(request);
-  if (response.ok || response.type === 'opaque') cache.put(request, response.clone());
+  if (response.ok) cache.put(request, response.clone());
   return response;
 }
 
 self.addEventListener('fetch', (event) => {
   const { request } = event;
-  if (request.method !== 'GET') return;
+  // updates.js asks with 'no-store' to see what is really published.
+  if (request.method !== 'GET' || request.cache === 'no-store') return;
   const url = new URL(request.url);
-  if (url.origin === self.location.origin) event.respondWith(networkFirst(request));
-  else if (FONT_HOSTS.includes(url.hostname)) event.respondWith(savedFirst(request));
+  if (url.origin !== self.location.origin) return;
+  event.respondWith(url.pathname.endsWith('.woff2') ? savedFirst(request) : networkFirst(request));
 });

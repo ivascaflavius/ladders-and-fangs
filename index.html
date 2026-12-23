@@ -6,15 +6,20 @@
   <title>Ladders &amp; Fangs</title>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 24 24%22 fill=%22none%22><path d=%22M4 18c2-3 0-4.5 2-7s5 1 6-2-1-4.5 1.5-6.5%22 stroke=%22%23ff5f7a%22 stroke-width=%222.4%22 stroke-linecap=%22round%22/><circle cx=%2214.6%22 cy=%223.6%22 r=%222%22 fill=%22%23ff5f7a%22/></svg>" />
   <meta name="description" content="A strategy twist on Snakes &amp; Ladders. Play a friend, the computer, or the daily challenge." />
+  <meta property="og:type" content="website" />
+  <meta property="og:title" content="Ladders &amp; Fangs" />
+  <meta property="og:description" content="Two dice. One for you, one for them. A strategy twist on Snakes &amp; Ladders." />
+  <meta property="og:url" content="https://ivascaflavius.github.io/ladders-and-fangs/" />
+  <meta property="og:image" content="https://ivascaflavius.github.io/ladders-and-fangs/art/cover.png" />
+  <meta property="og:image:width" content="1280" />
+  <meta property="og:image:height" content="640" />
+  <meta name="twitter:card" content="summary_large_image" />
   <meta name="theme-color" content="#0b1f24" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-title" content="Fangs" />
   <link rel="manifest" href="manifest.webmanifest" />
   <link rel="apple-touch-icon" href="icons/icon-180.png" />
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600;700&family=Nunito:wght@400;600;700;800&display=swap" />
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
@@ -43,29 +48,29 @@
         <div class="menu-logo">
           <div id="menu-hero"></div>
           <h1 class="title">Ladders <span>&amp;</span> Fangs</h1>
-          <p class="subtitle">Two dice. One for you, one for them.</p>
+          <p class="subtitle" data-t="menu.subtitle"></p>
         </div>
-        <button id="btn-continue" class="btn btn-primary btn-large btn-two-line hidden" type="button"><span data-icon="play"></span><span>Continue match<small id="continue-detail"></small></span></button>
-        <button id="btn-vs-computer" class="btn btn-primary btn-large" type="button"><span data-icon="computer"></span>Play vs Computer</button>
+        <button id="btn-continue" class="btn btn-primary btn-large btn-two-line hidden" type="button"><span data-icon="play"></span><span><span data-t="menu.resume"></span><small id="continue-detail"></small></span></button>
+        <button id="btn-vs-computer" class="btn btn-primary btn-large" type="button"><span data-icon="computer"></span><span data-t="menu.vsComputer"></span></button>
         <div class="menu-friend">
-          <span>With a friend</span>
-          <button id="btn-local" class="btn btn-secondary" type="button"><span data-icon="users"></span>One device</button>
-          <button id="btn-host" class="btn btn-secondary" type="button"><span data-icon="dice"></span>Host</button>
-          <button id="btn-join" class="btn btn-secondary" type="button"><span data-icon="link"></span>Join</button>
+          <span data-t="menu.withFriend"></span>
+          <button id="btn-local" class="btn btn-secondary" type="button"><span data-icon="users"></span><span data-t="menu.oneDevice"></span></button>
+          <button id="btn-host" class="btn btn-secondary" type="button"><span data-icon="dice"></span><span data-t="menu.host"></span></button>
+          <button id="btn-join" class="btn btn-secondary" type="button"><span data-icon="link"></span><span data-t="menu.join"></span></button>
         </div>
         <div class="menu-pair">
-          <button id="btn-daily" class="btn btn-secondary btn-two-line" type="button"><span data-icon="calendar"></span><span>Daily<small id="daily-detail">Same dice for everyone</small></span></button>
-          <button id="btn-learn" class="btn btn-secondary btn-two-line" type="button"><span data-icon="help"></span><span>Learn<small>Guided, 2 minutes</small></span></button>
+          <button id="btn-daily" class="btn btn-secondary btn-two-line" type="button"><span data-icon="calendar"></span><span><span data-t="menu.daily"></span><small id="daily-detail"></small></span></button>
+          <button id="btn-learn" class="btn btn-secondary btn-two-line" type="button"><span data-icon="help"></span><span><span data-t="menu.learn"></span><small data-t="menu.learnDetail"></small></span></button>
         </div>
         <div class="menu-bottom">
-          <button id="btn-menu-identity" class="identity-chip" type="button" aria-label="Open settings">
+          <button id="btn-menu-identity" class="identity-chip" type="button" data-t-label="menu.openSettings">
             <span class="identity-avatar" id="menu-identity-avatar">P</span>
             <span class="identity-name" id="menu-identity-name">Player</span>
             <span class="identity-edit" data-icon="gear"></span>
           </button>
-          <button id="btn-stats" class="icon-btn" type="button" aria-label="Stats" title="Stats"><span data-icon="trophy"></span></button>
-          <button id="btn-install" class="icon-btn hidden" type="button" aria-label="Install the game" title="Install the game"><span data-icon="download"></span></button>
-          <button id="btn-about" class="icon-btn" type="button" aria-label="About" title="About"><span data-icon="info"></span></button>
+          <button id="btn-stats" class="icon-btn" type="button" data-t-label="menu.stats"><span data-icon="trophy"></span></button>
+          <button id="btn-install" class="icon-btn hidden" type="button" data-t-label="menu.install"><span data-icon="download"></span></button>
+          <button id="btn-about" class="icon-btn" type="button" data-t-label="menu.about"><span data-icon="info"></span></button>
         </div>
       </div>
     </section>
@@ -73,57 +78,67 @@
     <!-- ===================== MATCH SETUP ===================== -->
     <section id="screen-setup" class="screen">
       <div class="panel setup-panel">
-        <h2 id="setup-title">Play vs Computer</h2>
-        <div id="setup-boards" class="setup-boards" role="group" aria-label="Board"></div>
-        <label id="setup-rival" class="setup-rival"><span>Second player</span><input id="setup-rival-name" type="text" maxlength="16" placeholder="Player 2" autocomplete="off" /></label>
-        <div id="setup-length" class="segmented two" role="group" aria-label="Match length"></div>
+        <h2 id="setup-title"></h2>
+        <div id="setup-boards" class="setup-boards" role="group" data-t-label="setup.board"></div>
+        <label id="setup-rival" class="setup-rival"><span data-t="setup.secondPlayer"></span><input id="setup-rival-name" type="text" maxlength="16" data-t-placeholder="player2" autocomplete="off" /></label>
+        <div id="setup-length" class="segmented two" role="group" data-t-label="setup.length"></div>
         <div id="setup-difficulty">
-          <div id="setup-levels" class="segmented" role="group" aria-label="Difficulty"></div>
+          <div id="setup-levels" class="segmented" role="group" data-t-label="setup.difficulty"></div>
         </div>
-        <button id="btn-setup-start" class="btn btn-primary btn-large" type="button">Start match</button>
-        <button id="btn-setup-back" class="btn btn-ghost" type="button">Back</button>
+        <button id="btn-setup-start" class="btn btn-primary btn-large" type="button"></button>
+        <button id="btn-setup-back" class="btn btn-ghost" type="button" data-t="back"></button>
       </div>
     </section>
 
     <!-- ===================== HOST WAITING ===================== -->
     <section id="screen-host-waiting" class="screen">
       <div class="panel">
-        <h2>Hosting a Game</h2>
-        <p class="hint">Read this code out to your opponent:</p>
+        <h2 data-t="online.hosting"></h2>
+        <p class="hint" data-t="online.readCode"></p>
         <div id="room-code-display" class="room-code" aria-live="polite">-----</div>
-        <p class="hint waiting-dots">Waiting for opponent<span class="dots">...</span></p>
-        <button id="btn-cancel-host" class="btn btn-ghost" type="button">Cancel</button>
+        <p class="hint waiting-dots"><span data-t="online.waiting"></span><span class="dots">...</span></p>
+        <button id="btn-cancel-host" class="btn btn-ghost" type="button" data-t="cancel"></button>
       </div>
     </section>
 
     <!-- ===================== JOIN ENTER CODE ===================== -->
     <section id="screen-join-enter" class="screen">
       <div class="panel">
-        <h2>Join a Game</h2>
-        <p class="hint">Enter the room code your opponent shared:</p>
+        <h2 data-t="online.joinTitle"></h2>
+        <p class="hint" data-t="online.enterCode"></p>
         <input id="join-code-input" class="code-input" type="text" inputmode="text" maxlength="5" autocomplete="off" autocapitalize="characters" placeholder="ABCDE" />
-        <button id="btn-join-submit" class="btn btn-primary" type="button">Join</button>
-        <button id="btn-cancel-join" class="btn btn-ghost" type="button">Back</button>
+        <button id="btn-join-submit" class="btn btn-primary" type="button" data-t="menu.join"></button>
+        <button id="btn-cancel-join" class="btn btn-ghost" type="button" data-t="back"></button>
       </div>
     </section>
 
     <!-- ===================== JOIN CONNECTING ===================== -->
     <section id="screen-join-connecting" class="screen">
       <div class="panel">
-        <h2>Connecting…</h2>
+        <h2 data-t="online.connecting"></h2>
         <div class="spinner" aria-hidden="true"></div>
-        <p class="hint">Looking for room <strong id="join-connecting-code"></strong></p>
-        <button id="btn-cancel-connecting" class="btn btn-ghost" type="button">Cancel</button>
+        <p class="hint"><span data-t="online.looking"></span> <strong id="join-connecting-code"></strong></p>
+        <button id="btn-cancel-connecting" class="btn btn-ghost" type="button" data-t="cancel"></button>
       </div>
     </section>
 
     <!-- ===================== JOIN TIMEOUT / ERROR ===================== -->
     <section id="screen-join-timeout" class="screen">
       <div class="panel">
-        <h2>Couldn't find that game</h2>
-        <p class="hint">Double check the code and try again.</p>
-        <button id="btn-join-retry" class="btn btn-primary" type="button">Try Again</button>
-        <button id="btn-join-timeout-back" class="btn btn-ghost" type="button">Back to Menu</button>
+        <h2 data-t="online.notFound"></h2>
+        <p class="hint" data-t="online.notFoundHint"></p>
+        <button id="btn-join-retry" class="btn btn-primary" type="button" data-t="online.tryAgain"></button>
+        <button id="btn-join-timeout-back" class="btn btn-ghost" type="button" data-t="backToMenu"></button>
+      </div>
+    </section>
+
+    <!-- ===================== DIFFERENT VERSIONS ===================== -->
+    <section id="screen-version" class="screen">
+      <div class="panel">
+        <h2 data-t="online.versionTitle"></h2>
+        <p id="version-hint" class="hint"></p>
+        <button id="btn-version-update" class="btn btn-primary" type="button" data-t="update.button"></button>
+        <button id="btn-version-back" class="btn btn-ghost" type="button" data-t="backToMenu"></button>
       </div>
     </section>
 
@@ -132,10 +147,10 @@
       <div class="game-layout" id="game-layout">
         <header class="game-header">
           <div class="top-row">
-            <button id="btn-pause" class="icon-btn" type="button" aria-label="Pause menu"><span data-icon="hamburger"></span></button>
+            <button id="btn-pause" class="icon-btn" type="button" data-t-label="game.pauseMenu"><span data-icon="hamburger"></span></button>
             <div class="turn-indicator" id="turn-indicator">—</div>
-            <div class="game-stats"><span id="stat-turn">Turn 1</span><span id="stat-time">0:00</span></div>
-            <button id="btn-emote" class="icon-btn hidden" type="button" aria-label="Send a reaction" aria-expanded="false" title="Send a reaction"><span data-icon="chat"></span></button>
+            <div class="game-stats"><span id="stat-turn"></span><span id="stat-time">0:00</span></div>
+            <button id="btn-emote" class="icon-btn hidden" type="button" data-t-label="game.react" aria-expanded="false"><span data-icon="chat"></span></button>
           </div>
           <div class="players-strip">
             <div class="player-chip" id="chip-me"></div>
@@ -145,7 +160,7 @@
         </header>
 
         <div class="board-wrap">
-          <div id="board" class="board" role="group" aria-label="Game board"></div>
+          <div id="board" class="board" role="group" data-t-label="game.board"></div>
         </div>
 
         <footer class="game-footer">
@@ -153,20 +168,20 @@
             <div id="turn-timer" class="turn-timer hidden"><i></i><span></span></div>
             <p id="panel-prompt" class="panel-prompt" aria-live="polite"></p>
             <div id="panel-options" class="panel-options"></div>
-            <button id="btn-panel-cancel" class="btn btn-ghost hidden" type="button">Cancel</button>
+            <button id="btn-panel-cancel" class="btn btn-ghost hidden" type="button" data-t="cancel"></button>
           </div>
           <div class="controls-row">
-            <div id="card-hand" class="card-hand" aria-label="Your cards">
+            <div id="card-hand" class="card-hand" data-t-label="game.cards">
               <button class="card-slot" type="button"></button>
               <button class="card-slot" type="button"></button>
             </div>
             <div id="dice-tray" class="dice-tray"></div>
-            <button id="btn-roll" class="btn btn-primary btn-roll" type="button">Roll</button>
+            <button id="btn-roll" class="btn btn-primary btn-roll" type="button"></button>
           </div>
         </footer>
       </div>
 
-      <div id="emote-menu" class="emote-menu hidden" role="group" aria-label="Reactions"></div>
+      <div id="emote-menu" class="emote-menu hidden" role="group" data-t-label="game.reactions"></div>
       <div id="emote-me" class="emote-bubble" role="status"></div>
       <div id="emote-opp" class="emote-bubble" role="status"></div>
 
@@ -177,12 +192,12 @@
     <!-- ===================== PAUSE MENU ===================== -->
     <section id="screen-pause" class="screen">
       <div class="panel">
-        <h2>Paused</h2>
-        <button id="btn-resume" class="btn btn-primary" type="button">Resume</button>
-        <button id="btn-pause-rules" class="btn btn-secondary" type="button"><span data-icon="help"></span> Rules</button>
-        <button id="btn-pause-log" class="btn btn-secondary" type="button"><span data-icon="scroll"></span> Event log</button>
-        <button id="btn-pause-settings" class="btn btn-secondary" type="button"><span data-icon="gear"></span> Settings</button>
-        <button id="btn-abandon" class="btn btn-danger" type="button">Leave Match</button>
+        <h2 data-t="pause.title"></h2>
+        <button id="btn-resume" class="btn btn-primary" type="button" data-t="pause.resume"></button>
+        <button id="btn-pause-rules" class="btn btn-secondary" type="button"><span data-icon="help"></span> <span data-t="pause.rules"></span></button>
+        <button id="btn-pause-log" class="btn btn-secondary" type="button"><span data-icon="scroll"></span> <span data-t="pause.log"></span></button>
+        <button id="btn-pause-settings" class="btn btn-secondary" type="button"><span data-icon="gear"></span> <span data-t="pause.settings"></span></button>
+        <button id="btn-abandon" class="btn btn-danger" type="button" data-t="pause.leave"></button>
       </div>
     </section>
 
@@ -190,131 +205,127 @@
     <section id="screen-game-over" class="screen">
       <div id="confetti-layer" class="confetti-layer" aria-hidden="true"></div>
       <div class="panel">
-        <h2 id="game-over-title">Game Over</h2>
+        <h2 id="game-over-title"></h2>
         <div id="game-over-tokens" class="game-over-tokens"></div>
         <div id="game-over-recap" class="recap hidden"></div>
-        <button id="btn-share-daily" class="btn btn-primary hidden" type="button"><span data-icon="copy"></span> <span id="share-label">Share result</span></button>
+        <button id="btn-share-daily" class="btn btn-primary hidden" type="button"><span data-icon="copy"></span> <span id="share-label"></span></button>
         <div id="game-over-stats" class="game-over-stats"></div>
-        <button id="btn-rematch" class="btn btn-primary" type="button"><span data-icon="refresh"></span> Rematch</button>
-        <button id="btn-game-over-log" class="btn btn-secondary" type="button"><span data-icon="scroll"></span> View Event Log</button>
-        <button id="btn-back-to-menu" class="btn btn-ghost" type="button">Back to Menu</button>
+        <button id="btn-rematch" class="btn btn-primary" type="button"><span data-icon="refresh"></span> <span data-t="over.rematch"></span></button>
+        <button id="btn-game-over-log" class="btn btn-secondary" type="button"><span data-icon="scroll"></span> <span data-t="over.viewLog"></span></button>
+        <button id="btn-back-to-menu" class="btn btn-ghost" type="button" data-t="backToMenu"></button>
       </div>
     </section>
 
     <!-- event log (modal, overlays any screen) -->
     <div id="log-modal" class="overlay hidden">
       <div class="overlay-panel log-modal-panel">
-        <h2><span data-icon="scroll"></span> Event Log</h2>
+        <h2><span data-icon="scroll"></span> <span data-t="pause.log"></span></h2>
         <div id="event-log" class="event-log" aria-live="polite"></div>
-        <button id="btn-log-close" class="btn btn-primary" type="button">Close</button>
+        <button id="btn-log-close" class="btn btn-primary" type="button" data-t="close"></button>
       </div>
     </div>
 
     <!-- ===================== SETTINGS (modal, overlays any screen) ===================== -->
     <div id="settings-modal" class="overlay hidden">
       <div class="overlay-panel settings-panel">
-        <h2><span data-icon="gear"></span> Settings</h2>
+        <h2><span data-icon="gear"></span> <span data-t="settings.title"></span></h2>
         <label class="settings-row">
-          <span class="settings-row-label"><span class="settings-icon" data-icon="user"></span>Player Name</span>
-          <input id="settings-name" type="text" maxlength="16" placeholder="Player" />
+          <span class="settings-row-label"><span class="settings-icon" data-icon="user"></span><span data-t="settings.name"></span></span>
+          <input id="settings-name" type="text" maxlength="16" data-t-placeholder="player" />
+        </label>
+        <label class="settings-row">
+          <span class="settings-row-label"><span class="settings-icon" data-icon="chat"></span><span data-t="settings.language"></span></span>
+          <select id="settings-language"></select>
         </label>
         <label class="settings-row toggle-row">
-          <span class="settings-row-label"><span class="settings-icon" data-icon="moon"></span>Dark Theme</span>
+          <span class="settings-row-label"><span class="settings-icon" data-icon="moon"></span><span data-t="settings.dark"></span></span>
           <input id="settings-theme-dark" type="checkbox" />
         </label>
         <label class="settings-row toggle-row">
-          <span class="settings-row-label"><span class="settings-icon" data-icon="speaker"></span>Sound</span>
+          <span class="settings-row-label"><span class="settings-icon" data-icon="speaker"></span><span data-t="settings.sound"></span></span>
           <input id="settings-sound" type="checkbox" />
         </label>
         <label class="settings-row">
-          <span class="settings-row-label"><span class="settings-icon" data-icon="speaker"></span>Effects</span>
+          <span class="settings-row-label"><span class="settings-icon" data-icon="speaker"></span><span data-t="settings.effects"></span></span>
           <input id="settings-volume" type="range" min="0" max="100" step="5" />
         </label>
         <label class="settings-row">
-          <span class="settings-row-label"><span class="settings-icon" data-icon="music"></span>Music</span>
+          <span class="settings-row-label"><span class="settings-icon" data-icon="music"></span><span data-t="settings.music"></span></span>
           <input id="settings-music" type="range" min="0" max="100" step="5" />
         </label>
         <label class="settings-row toggle-row">
-          <span class="settings-row-label"><span class="settings-icon" data-icon="vibrate"></span>Haptics</span>
+          <span class="settings-row-label"><span class="settings-icon" data-icon="vibrate"></span><span data-t="settings.haptics"></span></span>
           <input id="settings-haptics" type="checkbox" />
         </label>
         <label class="settings-row toggle-row">
-          <span class="settings-row-label"><span class="settings-icon" data-icon="stopwatch"></span><span>Turn timer<small>Online matches always use it</small></span></span>
+          <span class="settings-row-label"><span class="settings-icon" data-icon="stopwatch"></span><span data-t="settings.timer"></span></span>
           <input id="settings-timer" type="checkbox" />
         </label>
-        <button id="btn-settings-close" class="btn btn-primary" type="button">Done</button>
+        <button id="btn-settings-close" class="btn btn-primary" type="button" data-t="settings.done"></button>
       </div>
     </div>
 
     <!-- ===================== DISCONNECT OVERLAY ===================== -->
     <div id="disconnect-overlay" class="overlay hidden">
       <div class="overlay-panel">
-        <p id="disconnect-message">Opponent disconnected — waiting to reconnect…</p>
+        <p id="disconnect-message"></p>
         <div class="spinner" aria-hidden="true"></div>
-        <button id="btn-abandon-disconnected" class="btn btn-danger" type="button">End Match</button>
+        <button id="btn-abandon-disconnected" class="btn btn-danger" type="button" data-t="online.endMatch"></button>
       </div>
     </div>
 
     <!-- ===================== OPPONENT PAUSED OVERLAY ===================== -->
     <div id="opponent-paused-overlay" class="overlay hidden">
       <div class="overlay-panel">
-        <p>Your opponent has paused the game.</p>
-        <button id="btn-opponent-paused-quit" class="btn btn-danger" type="button">Quit</button>
+        <p data-t="online.paused"></p>
+        <button id="btn-opponent-paused-quit" class="btn btn-danger" type="button" data-t="online.quit"></button>
       </div>
     </div>
 
     <!-- ===================== STATS (modal, overlays any screen) ===================== -->
     <div id="stats-modal" class="overlay hidden">
       <div class="overlay-panel stats-panel">
-        <h2><span data-icon="trophy"></span> Your Stats</h2>
+        <h2><span data-icon="trophy"></span> <span data-t="stats.title"></span></h2>
         <div id="stats-modal-body" class="menu-stats-panel"></div>
-        <button id="btn-stats-close" class="btn btn-primary" type="button">Close</button>
+        <button id="btn-stats-close" class="btn btn-primary" type="button" data-t="close"></button>
       </div>
     </div>
 
     <!-- ===================== HOW TO PLAY (modal, overlays any screen) ===================== -->
     <div id="howtoplay-modal" class="overlay hidden">
       <div class="overlay-panel howtoplay-panel">
-        <h2><span data-icon="help"></span> Rules</h2>
+        <h2><span data-icon="help"></span> <span data-t="rules.title"></span></h2>
         <div class="howtoplay-body">
-          <div class="htp-row"><span class="inline-icon" data-icon="trophy"></span><span>Get <strong>both pawns to 100</strong> first. Overshoot and you bounce back.</span></div>
-          <div class="htp-row"><span class="inline-icon" data-icon="dice"></span><span>Use <strong>one of two dice</strong> on either pawn. The other die goes to your opponent.</span></div>
-          <div class="htp-row"><span class="inline-icon" data-icon="fang"></span><span>Land on a rival pawn to send it back to the start. Ladder starts and snake heads are safe.</span></div>
-          <div class="htp-row"><span class="inline-icon" data-icon="card"></span><span>Card squares let you <strong>pick a card</strong>. Hold up to two.</span></div>
+          <div class="htp-row"><span class="inline-icon" data-icon="trophy"></span><span data-t="rules.goal"></span></div>
+          <div class="htp-row"><span class="inline-icon" data-icon="dice"></span><span data-t="rules.dice"></span></div>
+          <div class="htp-row"><span class="inline-icon" data-icon="fang"></span><span data-t="rules.capture"></span></div>
+          <div class="htp-row"><span class="inline-icon" data-icon="card"></span><span data-t="rules.cards"></span></div>
           <ul class="htp-cards">
-            <li><span class="inline-icon" data-icon="shield"></span><span><strong>Shield</strong> Survive a snake bite. You choose when it happens.</span></li>
-            <li><span class="inline-icon" data-icon="swap"></span><span><strong>Swap</strong> Instead of rolling, trade places with a rival pawn.</span></li>
-            <li><span class="inline-icon" data-icon="fastForward"></span><span><strong>Double</strong> After rolling, use both dice and pass none on.</span></li>
-            <li><span class="inline-icon" data-icon="trap"></span><span><strong>Trap</strong> Hide it before you roll. It knocks a rival back 12. They see only a strip of six squares. Shields don’t stop it.</span></li>
-            <li><span class="inline-icon" data-icon="reroll"></span><span><strong>Reroll</strong> After rolling, throw both dice again.</span></li>
-            <li><span class="inline-icon" data-icon="flip"></span><span><strong>Flip</strong> After rolling, turn one die to its opposite face: 1 and 6, 2 and 5, 3 and 4.</span></li>
+            <li><span class="inline-icon" data-icon="shield"></span><span><strong data-t="cards.shield.label"></strong> <span data-t="cards.shield.rule"></span></span></li>
+            <li><span class="inline-icon" data-icon="swap"></span><span><strong data-t="cards.swap.label"></strong> <span data-t="cards.swap.rule"></span></span></li>
+            <li><span class="inline-icon" data-icon="fastForward"></span><span><strong data-t="cards.doubleMove.label"></strong> <span data-t="cards.doubleMove.rule"></span></span></li>
+            <li><span class="inline-icon" data-icon="trap"></span><span><strong data-t="cards.trap.label"></strong> <span data-t="cards.trap.rule"></span></span></li>
+            <li><span class="inline-icon" data-icon="reroll"></span><span><strong data-t="cards.reroll.label"></strong> <span data-t="cards.reroll.rule"></span></span></li>
+            <li><span class="inline-icon" data-icon="flip"></span><span><strong data-t="cards.flip.label"></strong> <span data-t="cards.flip.rule"></span></span></li>
           </ul>
-          <p class="keys-help"><strong>Keyboard:</strong> <kbd>Space</kbd> roll, <kbd>1</kbd>–<kbd>9</kbd> pick a move, <kbd>Q</kbd> <kbd>W</kbd> play a card, <kbd>Esc</kbd> cancel or pause.</p>
+          <p class="keys-help" data-t="rules.keys"></p>
         </div>
-        <button id="btn-howtoplay-close" class="btn btn-primary" type="button">Got it</button>
+        <button id="btn-howtoplay-close" class="btn btn-primary" type="button" data-t="gotIt"></button>
       </div>
     </div>
 
     <!-- ===================== ABOUT (modal, overlays any screen) ===================== -->
     <div id="about-modal" class="overlay hidden">
       <div class="overlay-panel about-panel">
-        <h2><span data-icon="info"></span> About</h2>
-        <p class="about-text">
-          <strong>Ladders &amp; Fangs</strong> is a strategy twist on <strong>Snakes &amp; Ladders</strong> — real-time
-          peer-to-peer multiplayer, right in the browser. No accounts, no ads,
-          no server backend beyond connecting two players.
-        </p>
-        <p class="about-text">
-          Design and concept: <strong>Flavius Ivasca</strong>. Built and improved with AI
-          assistance (Claude Code).
-        </p>
-        <p class="about-text">
-          Install it to play offline, full screen: use your browser’s install button, or on iPhone tap Share, then Add to Home Screen.
-        </p>
+        <h2><span data-icon="info"></span> <span data-t="about.title"></span></h2>
+        <p class="about-text" data-t="about.what"></p>
+        <p class="about-text" data-t="about.who"></p>
+        <p class="about-text" data-t="about.install"></p>
         <a class="btn btn-secondary about-github-link" href="https://github.com/ivascaflavius" target="_blank" rel="noopener noreferrer">
           <span data-icon="github"></span>github.com/ivascaflavius
         </a>
-        <button id="btn-about-close" class="btn btn-primary" type="button">Close</button>
+        <p id="about-version" class="about-version"></p>
+        <button id="btn-about-close" class="btn btn-primary" type="button" data-t="close"></button>
       </div>
     </div>
 
@@ -322,18 +333,24 @@
     <div id="handover-overlay" class="overlay solid hidden">
       <div class="overlay-panel">
         <h2 id="handover-title"></h2>
-        <p class="hint">You have a hidden trap on the board. Take the device before you look.</p>
-        <button id="btn-handover" class="btn btn-primary" type="button">Show my board</button>
+        <p class="hint" data-t="handover.hint"></p>
+        <button id="btn-handover" class="btn btn-primary" type="button" data-t="handover.button"></button>
       </div>
+    </div>
+
+    <!-- ===================== NEW VERSION (shown on the menu only) ===================== -->
+    <div id="update-bar" class="update-bar hidden" role="status">
+      <span data-t="update.ready"></span>
+      <button id="btn-update" class="btn btn-primary" type="button" data-t="update.button"></button>
     </div>
 
     <!-- ===================== GENERIC CONFIRM DIALOG ===================== -->
     <div id="confirm-modal" class="overlay hidden">
       <div class="overlay-panel">
-        <p id="confirm-message">Are you sure?</p>
+        <p id="confirm-message"></p>
         <div class="overlay-actions">
-          <button id="btn-confirm-yes" class="btn btn-danger" type="button">Yes</button>
-          <button id="btn-confirm-no" class="btn btn-secondary" type="button">Cancel</button>
+          <button id="btn-confirm-yes" class="btn btn-danger" type="button" data-t="yes"></button>
+          <button id="btn-confirm-no" class="btn btn-secondary" type="button" data-t="cancel"></button>
         </div>
       </div>
     </div>

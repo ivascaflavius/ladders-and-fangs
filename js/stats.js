@@ -24,17 +24,18 @@ const DEFAULTS = {
 // Data-driven so the stats modal can just render whichever ones `check()`
 // currently passes, instead of needing separate "unlocked" bookkeeping
 // persisted (and migrated) across sessions — every achievement is derivable
-// straight from the cumulative stats already being tracked.
+// straight from the cumulative stats already being tracked. Their names are in
+// js/text/.
 export const ACHIEVEMENTS = [
-  { id: 'firstWin', icon: 'trophy', label: 'First Win', desc: 'Win your first match', check: (s) => s.wins >= 1 },
-  { id: 'fiveWins', icon: 'trophy', label: 'Veteran Winner', desc: 'Win 5 matches', check: (s) => s.wins >= 5 },
-  { id: 'streak3', icon: 'fastForward', label: 'On a Roll', desc: 'Win 3 matches in a row', check: (s) => s.bestStreak >= 3 },
-  { id: 'streak5', icon: 'fastForward', label: 'Unstoppable', desc: 'Win 5 matches in a row', check: (s) => s.bestStreak >= 5 },
-  { id: 'ladderMaster', icon: 'ladder', label: 'Ladder Master', desc: 'Climb 20+ squares on one ladder', check: (s) => s.longestLadderClimb >= 20 },
-  { id: 'snakeSurvivor', icon: 'snake', label: 'Snake Survivor', desc: 'Survive a 20+ square snake slide', check: (s) => s.longestSnakeSlide >= 20 },
-  { id: 'trapMaster', icon: 'trap', label: 'Trap Master', desc: 'Spring 5 of your traps on opponents', check: (s) => s.trapsSprungByMe >= 5 },
-  { id: 'aiSlayer', icon: 'computer', label: 'Machine Slayer', desc: 'Beat the computer 5 times', check: (s) => s.vsComputerWins >= 5 },
-  { id: 'marathoner', icon: 'hourglass', label: 'Marathoner', desc: 'Play 100 turns total', check: (s) => s.totalTurns >= 100 },
+  { id: 'firstWin', icon: 'trophy', check: (s) => s.wins >= 1 },
+  { id: 'fiveWins', icon: 'trophy', check: (s) => s.wins >= 5 },
+  { id: 'streak3', icon: 'fastForward', check: (s) => s.bestStreak >= 3 },
+  { id: 'streak5', icon: 'fastForward', check: (s) => s.bestStreak >= 5 },
+  { id: 'ladderMaster', icon: 'ladder', check: (s) => s.longestLadderClimb >= 20 },
+  { id: 'snakeSurvivor', icon: 'snake', check: (s) => s.longestSnakeSlide >= 20 },
+  { id: 'trapMaster', icon: 'trap', check: (s) => s.trapsSprungByMe >= 5 },
+  { id: 'aiSlayer', icon: 'computer', check: (s) => s.vsComputerWins >= 5 },
+  { id: 'marathoner', icon: 'hourglass', check: (s) => s.totalTurns >= 100 },
 ];
 
 export function getUnlockedAchievements(stats) {

@@ -1,0 +1,32 @@
+<!doctype html>
+<!-- The cover, made from the game's own drawings. To change cover.png, serve
+     the repository, open this page 1280 by 640 and take a screenshot. -->
+<html lang="en" data-board="classic">
+<meta charset="utf-8">
+<title>Ladders &amp; Fangs cover</title>
+<link rel="stylesheet" href="../style.css">
+<style>
+  body { width: 1280px; height: 640px; inset: 0 auto auto 0; }
+  *, *::before, *::after { animation: none !important; }
+  #board { position: absolute; left: 650px; top: 44px; width: 700px; margin: 0; padding: 12px; transform: rotate(7deg); }
+  .words { position: absolute; left: 72px; top: 56px; }
+  .words h1 { margin: 0; font: 700 132px/.98 var(--font-display); color: #fff4d9; text-shadow: 0 4px 0 #8a5a22, 0 9px 0 #5d3a13, 0 22px 34px rgb(0 0 0 / .6); }
+  .words h1 span { color: #ffcf5a; }
+  .words p { margin: 26px 0 0; font-size: 31px; font-weight: 800; color: #fff4d9; text-shadow: 0 2px 8px rgb(0 0 0 / .7); }
+  .snake { position: absolute; inset: 0; width: 1280px; height: 640px; filter: drop-shadow(0 10px 10px rgb(0 0 0 / .45)); }
+</style>
+<div id="scene"></div>
+<div id="board" class="board"></div>
+<div class="words"><h1>Ladders<br><span>&amp;</span> Fangs</h1><p>Two dice. One for you, one for them.</p></div>
+<svg class="snake" viewBox="0 0 128 64"></svg>
+<script type="module">
+  import { drawSnake, snakeStyle } from '../js/art.js';
+  import { initBoard, renderTokens } from '../js/board-render.js';
+  import { renderScene } from '../js/scene.js';
+  renderScene('classic', true);
+  initBoard();
+  renderTokens({ players: { host: { tokens: [84, 34] }, guest: { tokens: [57, 50] } } });
+  const boss = { from: 2, to: 1 }; // the longest snake on a board gets the horns
+  document.querySelector('.snake').innerHTML = drawSnake({ x: 66, y: 52.5 }, { x: 5, y: 57 }, snakeStyle(boss, 0, [boss]), { scale: 1.55 });
+</script>
+</html>

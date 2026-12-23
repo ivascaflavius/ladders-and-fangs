@@ -1,0 +1,79 @@
+# Runs the tests on every push, and publishes main to GitHub Pages if they pass.
+# Needs Settings > Pages > Source set to "GitHub Actions".
+name: Test and publish
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+      - run: npm test
+
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:browser
+      # A picture of every screen that failed.
+      - if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: failed-screens
+          path: tests/out
+          if-no-files-found: ignore
+
+  publish:
+    needs: [test, browser]
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url || steps.again.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v7
+      # `npm test` checks that nothing the game needs is missing from this line.
+      - run: mkdir -p _site/art && cp -r index.html style.css manifest.webmanifest sw.js LICENSE js fonts icons _site/ && cp art/cover.png _site/art/
+      # Every publish is a new build, so a game that's already open notices the update.
+      - run: sed -i "s/BUILD = 'dev'/BUILD = '${GITHUB_SHA}'/" _site/js/version.js && grep -q "$GITHUB_SHA" _site/js/version.js
+      - uses: actions/configure-pages@v6
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: _site
+      # GitHub sometimes needs a moment before it can find what was just uploaded,
+      # so a deploy that fails gets one more try.
+      - id: deploy
+        continue-on-error: true
+        uses: actions/deploy-pages@v5
+      - if: steps.deploy.outcome == 'failure'
+        run: sleep 30
+      - id: again
+        if: steps.deploy.outcome == 'failure'
+        uses: actions/deploy-pages@v5

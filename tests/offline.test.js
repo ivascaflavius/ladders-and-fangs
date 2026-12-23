@@ -9,8 +9,10 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 const root = new URL('../', import.meta.url);
 const listed = readFileSync(new URL('sw.js', root), 'utf8').match(/const FILES = \[([\s\S]*?)\];/)[1].match(/'([^']+)'/g).map((s) => s.slice(1, -1));
 
-test('every module is saved for offline play', () => {
-  readdirSync(new URL('js/', root)).forEach((name) => assert.ok(listed.includes(`js/${name}`), `js/${name} is missing from sw.js`));
+test('every module and font is saved for offline play', () => {
+  ['js', 'fonts'].forEach((folder) => readdirSync(new URL(`${folder}/`, root), { recursive: true })
+    .filter((name) => /\.(js|woff2)$/.test(name))
+    .forEach((name) => assert.ok(listed.includes(`${folder}/${name}`), `${folder}/${name} is missing from sw.js`)));
 });
 
 test('nothing listed is missing on disk', () => {

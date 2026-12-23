@@ -15,6 +15,7 @@
 
 import BoardData from './board-data.js';
 import { random } from './rng.js';
+import en from './text/en.js';
 
 export const CARD_TYPES = Object.freeze({
   SHIELD: 'shield',
@@ -27,14 +28,6 @@ export const CARD_TYPES = Object.freeze({
 
 export const MAX_CARDS = 2;
 const CARD_POOL = [CARD_TYPES.SHIELD, CARD_TYPES.SWAP, CARD_TYPES.DOUBLE_MOVE, CARD_TYPES.TRAP, CARD_TYPES.REROLL, CARD_TYPES.FLIP];
-const CARD_LABELS = {
-  [CARD_TYPES.SHIELD]: 'Shield',
-  [CARD_TYPES.SWAP]: 'Swap',
-  [CARD_TYPES.DOUBLE_MOVE]: 'Double Move',
-  [CARD_TYPES.TRAP]: 'Trap',
-  [CARD_TYPES.REROLL]: 'Reroll',
-  [CARD_TYPES.FLIP]: 'Flip',
-};
 
 // A sprung trap always costs the same, so walking into a warning zone is a
 // risk you can weigh rather than a second dice roll.
@@ -119,8 +112,10 @@ export function createInitialState(hostName, guestName, boardId, { quick = false
 
 // `kind` tells the UI which entries deserve a sound or a toast, so nothing
 // has to pattern-match on the wording.
-function pushLog(state, text, kind = 'info') {
-  state.log = [...state.log, { text, ts: Date.now(), kind }];
+// `id` and `args` let each player read the line in their own language (see
+// logText in text.js); `text` is always the English one.
+function pushLog(state, id, args, kind = 'info') {
+  state.log = [...state.log, { text: en.log[id](...args), id, args, ts: Date.now(), kind }];
 }
 
 function pushTrace(state, entry) {
@@ -338,7 +333,7 @@ export function reduce(state, event) {
 const nameOf = (state, player) => state.players[player].name;
 
 function logTurnHeader(state) {
-  pushLog(state, `Turn ${state.stats.turns + 1} — ${nameOf(state, state.turn)}`, 'turn');
+  pushLog(state, 'turn', [state.stats.turns + 1, nameOf(state, state.turn)], 'turn');
 }
 
 function applyRoll(state, event) {
@@ -350,11 +345,10 @@ function applyRoll(state, event) {
   next.rollId++;
   next.phase = Phase.CHOOSE_TOKEN;
   logTurnHeader(next);
-  pushLog(next, next.rolledFrom
-    ? `${nameOf(next, event.player)} was passed a ${next.dice[0]} and rolled a ${a}.`
-    : `${nameOf(next, event.player)} rolled a ${a} and a ${b}.`, 'roll');
+  if (next.rolledFrom) pushLog(next, 'rolledOne', [nameOf(next, event.player), next.dice[0], a], 'roll');
+  else pushLog(next, 'rolled', [nameOf(next, event.player), a, b], 'roll');
   if (legalMoves(next, event.player).length === 0) {
-    pushLog(next, `${nameOf(next, event.player)} has no legal move.`, 'forfeit');
+    pushLog(next, 'noMove', [nameOf(next, event.player)], 'forfeit');
     return endTurn(next, null);
   }
   return next;
@@ -363,7 +357,7 @@ function applyRoll(state, event) {
 function applyForfeitTurn(state) {
   const next = clone(state);
   logTurnHeader(next);
-  pushLog(next, `${nameOf(next, next.turn)} ran out of time and loses the turn.`, 'forfeit');
+  pushLog(next, 'forfeit', [nameOf(next, next.turn)], 'forfeit');
   return endTurn(next, next.passedDie);
 }
 
@@ -385,9 +379,9 @@ function applyReroll(state, event) {
   next.dice = [a, b];
   next.rolledFrom = null; // both dice tumble again, even a passed one
   next.rollId++;
-  pushLog(next, `${nameOf(next, event.player)} played Reroll and got a ${a} and a ${b}.`, 'reroll');
+  pushLog(next, 'reroll', [nameOf(next, event.player), a, b], 'reroll');
   if (legalMoves(next, event.player).length === 0) {
-    pushLog(next, `${nameOf(next, event.player)} has no legal move.`, 'forfeit');
+    pushLog(next, 'noMove', [nameOf(next, event.player)], 'forfeit');
     return endTurn(next, null);
   }
   return next;
@@ -411,7 +405,7 @@ export function withFlippedDie(state, dieIndex) {
 function applyFlip(state, event) {
   const next = clone(withFlippedDie(state, event.dieIndex));
   spendCard(next, event.player, CARD_TYPES.FLIP);
-  pushLog(next, `${nameOf(next, event.player)} played Flip: the ${state.dice[event.dieIndex]} is now a ${next.dice[event.dieIndex]}!`, 'flip');
+  pushLog(next, 'flip', [nameOf(next, event.player), state.dice[event.dieIndex], next.dice[event.dieIndex]], 'flip');
   return next;
 }
 
@@ -425,7 +419,7 @@ function applyDoubleMove(state, event) {
   const next = clone(state);
   spendCard(next, event.player, CARD_TYPES.DOUBLE_MOVE);
   next.doubleActive = true;
-  pushLog(next, `${nameOf(next, event.player)} played Double Move and uses both dice!`, 'double');
+  pushLog(next, 'double', [nameOf(next, event.player)], 'double');
   return next;
 }
 
@@ -448,12 +442,8 @@ function applySwap(state, event) {
   spendCard(next, player, CARD_TYPES.SWAP);
   next.players[player].tokens[myTokenIndex] = oppPos;
   next.players[opp].tokens[oppTokenIndex] = myPos;
-  pushLog(next, `${nameOf(next, player)} played Swap: ${squareName(myPos)} ⇄ ${squareName(oppPos)}!`, 'swap');
+  pushLog(next, 'swap', [nameOf(next, player), myPos, oppPos], 'swap');
   return endTurn(next, next.passedDie);
-}
-
-function squareName(square) {
-  return square === 0 ? 'Start' : String(square);
 }
 
 // A free action before rolling. The log gives away the zone (which the
@@ -468,7 +458,7 @@ function applyPlayTrap(state, event) {
   const start = Math.min(Math.max(wanted, 1), maxStart);
   const zone = [start, start + TRAP_ZONE_SIZE - 1];
   next.traps[square] = { owner: player, zone };
-  pushLog(next, `${nameOf(next, player)} hid a trap somewhere in ${zone[0]}–${zone[1]}!`, 'trapSet');
+  pushLog(next, 'trapSet', [nameOf(next, player), ...zone], 'trapSet');
   return next;
 }
 
@@ -479,8 +469,8 @@ function applyMove(state, event) {
 
   const next = clone(state);
   const who = nameOf(next, player);
-  const token = `Token ${tokenIndex + 1}`;
-  if (event.auto) pushLog(next, `${who} took too long — a random move was made.`, 'auto');
+  const token = tokenIndex + 1;
+  if (event.auto) pushLog(next, 'autoMove', [who], 'auto');
 
   next.moveTrace = [];
   next.moveTraceId++;
@@ -498,17 +488,17 @@ function applyMove(state, event) {
   if (ladder) {
     tokens[tokenIndex] = ladder.to;
     pushTrace(next, { kind: 'ladder', player, tokenIndex, from: dest, to: ladder.to });
-    pushLog(next, `${who}: ${token} climbed a ladder ${dest} → ${ladder.to}!`, 'ladder');
+    pushLog(next, 'ladder', [who, token, dest, ladder.to], 'ladder');
   } else if (snake) {
     if (next.players[player].cards.includes(CARD_TYPES.SHIELD)) {
       next.phase = Phase.SHIELD_DECISION;
       next.pending = { player, shieldChoice: { tokenIndex, tailSquare: snake.to } };
-      pushLog(next, `${who}: ${token} met a fang at ${dest}! Use Shield?`);
+      pushLog(next, 'fang', [who, token, dest]);
       return next;
     }
     bite(next, player, tokenIndex, dest, snake.to);
   } else {
-    pushLog(next, `${who}: ${token} moved ${squareName(from)} → ${dest}${from + die > BoardData.LAST_SQUARE ? ' (bounced off 100)' : ''}.`);
+    pushLog(next, 'moved', [who, token, from, dest, from + die > BoardData.LAST_SQUARE]);
   }
   return afterLanding(next, player, tokenIndex, event.cardOptions);
 }
@@ -516,7 +506,7 @@ function applyMove(state, event) {
 function bite(state, player, tokenIndex, from, to) {
   state.players[player].tokens[tokenIndex] = to;
   pushTrace(state, { kind: 'snake', player, tokenIndex, from, to });
-  pushLog(state, `${nameOf(state, player)}: Token ${tokenIndex + 1} was bitten and slid ${from} → ${to}!`, 'snake');
+  pushLog(state, 'snake', [nameOf(state, player), tokenIndex + 1, from, to], 'snake');
 }
 
 // Capture, then trap, then card — a square can be at most one of trap/card.
@@ -533,7 +523,7 @@ function afterLanding(next, player, tokenIndex, cardOptions) {
       return next;
     }
     pushTrace(next, { kind: 'cardEmpty', player, tokenIndex, at: square });
-    pushLog(next, `${nameOf(next, player)}'s hand is full — no card this time.`);
+    pushLog(next, 'handFull', [nameOf(next, player)]);
   }
   return finishMove(next, player);
 }
@@ -547,7 +537,7 @@ function finishMove(next, player) {
     next.doubleActive = false;
     next.endedAt = Date.now();
     recordHistory(next);
-    pushLog(next, `${nameOf(next, player)} wins!`, 'win');
+    pushLog(next, 'win', [nameOf(next, player)], 'win');
     return next;
   }
   if (next.doubleActive) {
@@ -562,11 +552,11 @@ function applyCardChoice(state, event) {
   const next = clone(state);
   const { player } = event;
   const { tokenIndex, options, at } = next.pending.cardChoice;
-  if (event.auto) pushLog(next, `${nameOf(next, player)} took too long — a random card was picked.`, 'auto');
+  if (event.auto) pushLog(next, 'autoCard', [nameOf(next, player)], 'auto');
   const cardType = options[event.chosenIndex] || options[0];
   next.players[player].cards.push(cardType);
   pushTrace(next, { kind: 'card', player, tokenIndex, cardType, at });
-  pushLog(next, `${nameOf(next, player)} took a ${CARD_LABELS[cardType]} card.`, 'card');
+  pushLog(next, 'card', [nameOf(next, player), cardType], 'card');
   return finishMove(next, player);
 }
 
@@ -575,11 +565,11 @@ function applyShieldDecision(state, event) {
   const { player } = event;
   const { tokenIndex, tailSquare } = next.pending.shieldChoice;
   const head = next.players[player].tokens[tokenIndex];
-  if (event.auto) pushLog(next, `${nameOf(next, player)} took too long — the choice was made for them.`, 'auto');
+  if (event.auto) pushLog(next, 'autoShield', [nameOf(next, player)], 'auto');
   if (event.useShield) {
     spendCard(next, player, CARD_TYPES.SHIELD);
     pushTrace(next, { kind: 'shieldSave', player, tokenIndex, at: head });
-    pushLog(next, `${nameOf(next, player)} used a Shield — Token ${tokenIndex + 1} survived the fang!`, 'shield');
+    pushLog(next, 'shield', [nameOf(next, player), tokenIndex + 1], 'shield');
   } else {
     bite(next, player, tokenIndex, head, tailSquare);
   }
@@ -596,7 +586,7 @@ function resolveTrap(state, player, tokenIndex, square) {
   state.players[player].tokens[tokenIndex] = dest;
   delete state.traps[square];
   pushTrace(state, { kind: 'trap', player, tokenIndex, from: square, to: dest, at: square });
-  pushLog(state, `${nameOf(state, player)}: Token ${tokenIndex + 1} triggered ${nameOf(state, trap.owner)}'s trap — knocked back ${square} → ${squareName(dest)}!`, 'trap');
+  pushLog(state, 'trap', [nameOf(state, player), tokenIndex + 1, nameOf(state, trap.owner), square, dest], 'trap');
 }
 
 function resolveCapture(state, player, tokenIndex, square) {
@@ -606,7 +596,7 @@ function resolveCapture(state, player, tokenIndex, square) {
   if (capturedIndex === -1) return;
   state.players[opp].tokens[capturedIndex] = 0;
   pushTrace(state, { kind: 'capture', player, tokenIndex, capturedPlayer: opp, capturedIndex, at: square });
-  pushLog(state, `${nameOf(state, player)} captured ${nameOf(state, opp)}'s token on ${square}!`, 'capture');
+  pushLog(state, 'capture', [nameOf(state, player), nameOf(state, opp), square], 'capture');
 }
 
 function recordHistory(state) {

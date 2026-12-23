@@ -5,8 +5,9 @@
 // in game.js/ui.js/main.js talks to Trystero directly.
 
 const STRATEGY_URL = 'https://esm.sh/trystero@0.20.0/torrent';
-// Bump whenever game events change shape, so a cached old client can't join a
-// room it wouldn't understand.
+// Never change this: copies of the game only find each other under the same id,
+// and they have to meet to say that their versions differ. That is what PROTOCOL
+// in version.js is for.
 const APP_ID = 'ladders-and-fangs-v3';
 
 // Several independent public STUN servers instead of relying on Trystero's

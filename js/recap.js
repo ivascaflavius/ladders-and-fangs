@@ -2,6 +2,8 @@
 // The story of a finished match: who was ahead after every turn, and the one
 // turn that changed it most. buildRecap() is pure; renderRecap() draws it.
 
+import { T, logText } from './text.js';
+
 const f = (n) => Math.round(n * 10) / 10;
 
 // Log kinds that can explain a swing, most telling first.
@@ -30,7 +32,7 @@ export function buildRecap(state, player) {
   }
   const entries = groups[turn - 1] || [];
   const cause = CAUSES.map((kind) => entries.find((e) => e.kind === kind)).find(Boolean) || entries[entries.length - 1];
-  return { leads, turning: { turn, swing: leads[turn] - leads[turn - 1], text: cause ? cause.text : '' } };
+  return { leads, turning: { turn, swing: leads[turn] - leads[turn - 1], text: cause ? logText(cause) : '' } };
 }
 
 const W = 320;
@@ -49,9 +51,9 @@ export function renderRecap(root, state, player) {
   const line = leads.map((lead, i) => `${x(i)},${y(lead)}`).join(' ');
   const area = `M0 ${H / 2}L${line.replace(/ /g, 'L')}L${W} ${H / 2}Z`;
 
-  root.innerHTML = `<h3>Who was ahead</h3>
+  root.innerHTML = `<h3>${T.recap.title}</h3>
     <div class="recap-plot">
-      <span class="recap-side"><i class="${player}"></i><b></b> ahead</span>
+      <span class="recap-side"><i class="${player}"></i>${T.recap.ahead('')}</span>
       <svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img">
         <clipPath id="recapTop"><rect width="${W}" height="${H / 2}"/></clipPath>
         <clipPath id="recapLow"><rect y="${H / 2}" width="${W}" height="${H / 2}"/></clipPath>
@@ -62,11 +64,11 @@ export function renderRecap(root, state, player) {
         <line y1="0" y2="${H}" class="recap-cursor"/>
       </svg>
       <span class="recap-dot" style="left:${f((x(turning.turn) / W) * 100)}%;top:${f((y(leads[turning.turn]) / H) * 100)}%"></span>
-      <span class="recap-side low"><i class="${rival}"></i><b></b> ahead</span>
+      <span class="recap-side low"><i class="${rival}"></i>${T.recap.ahead('')}</span>
     </div>
     <p class="recap-note"></p>`;
   root.querySelectorAll('.recap-side b').forEach((node, i) => { node.textContent = names[i]; });
-  root.querySelector('svg').setAttribute('aria-label', `Lead after each turn. Biggest swing on turn ${turning.turn}.`);
+  root.querySelector('svg').setAttribute('aria-label', T.recap.chart(turning.turn));
 
   // The note under the chart doubles as the readout while you point at it.
   const note = root.querySelector('.recap-note');
@@ -75,7 +77,7 @@ export function renderRecap(root, state, player) {
     note.firstChild.textContent = strong;
     note.lastChild.textContent = text;
   };
-  const summary = () => say(`Turning point, turn ${turning.turn}:`, `${turning.text} (${Math.abs(turning.swing)}-square swing)`);
+  const summary = () => say(T.recap.turning(turning.turn), T.recap.swing(turning.text, Math.abs(turning.swing)));
   summary();
   const plot = root.querySelector('.recap-plot');
   const cursor = root.querySelector('.recap-cursor');
@@ -85,7 +87,7 @@ export function renderRecap(root, state, player) {
     cursor.setAttribute('x1', x(i));
     cursor.setAttribute('x2', x(i));
     plot.classList.add('pointing');
-    say(i === 0 ? 'Start:' : `Turn ${i}:`, leads[i] === 0 ? 'level' : `${names[leads[i] > 0 ? 0 : 1]} ahead by ${Math.abs(leads[i])}`);
+    say(i === 0 ? T.recap.start : T.recap.turn(i), leads[i] === 0 ? T.recap.level : T.recap.aheadBy(names[leads[i] > 0 ? 0 : 1], Math.abs(leads[i])));
   });
   plot.addEventListener('pointerleave', () => { plot.classList.remove('pointing'); summary(); });
 }

@@ -5,7 +5,8 @@
 
 import BoardData from './board-data.js';
 import { Icon } from './icons.js';
-import { CARD_META } from './card-meta.js';
+import { cardMeta } from './card-meta.js';
+import { T } from './text.js';
 import { playSound, haptic, sleep } from './audio.js';
 import { landingSquare } from './game.js';
 import { drawLadder, drawSnake, snakeSpine, snakeStyle, squareCenter, pawnSvg } from './art.js';
@@ -108,12 +109,12 @@ export function watchBoardSize() {
 // ---------------------------------------------------------------- square info
 function describeSquare(sq) {
   const ladder = BoardData.getLadder(sq);
-  if (ladder) return `${Icon.ladder} Climb to <b>${ladder.to}</b> · safe spot`;
+  if (ladder) return `${Icon.ladder} ${T.bubble.ladder(ladder.to)}`;
   const snake = BoardData.getSnake(sq);
-  if (snake) return `${Icon.snake} Slides to <b>${snake.to}</b> · safe spot`;
-  if (BoardData.isCardSquare(sq)) return `${Icon.card} Pick a card`;
-  if (sq === BoardData.LAST_SQUARE) return `${Icon.trophy} Home. Overshoot and you bounce back`;
-  if (squareEls[sq].classList.contains('trap-zone')) return `${Icon.trap} One of these squares hides a trap`;
+  if (snake) return `${Icon.snake} ${T.bubble.snake(snake.to)}`;
+  if (BoardData.isCardSquare(sq)) return `${Icon.card} ${T.bubble.card}`;
+  if (sq === BoardData.LAST_SQUARE) return `${Icon.trophy} ${T.bubble.finish}`;
+  if (squareEls[sq].classList.contains('trap-zone')) return `${Icon.trap} ${T.bubble.trapZone}`;
   return '';
 }
 
@@ -194,7 +195,7 @@ export function showChoices(previews, player, onPick) {
     btn.style.left = `${c.x}%`;
     // On the bottom row a pair moves up a little, clear of the pawns at Start.
     btn.style.top = `${sharing(p) && c.y > 90 ? c.y - 3 : c.y}%`;
-    btn.setAttribute('aria-label', `Move token ${p.tokenIndex + 1} with the ${p.die} to ${p.to}`);
+    btn.setAttribute('aria-label', T.game.moveMarker(p.tokenIndex + 1, p.die, p.to));
     btn.innerHTML = Icon.diceFace(p.die);
     btn.disabled = !!p.disabled;
     btn.addEventListener('click', (e) => { e.stopPropagation(); onPick(i); });
@@ -232,7 +233,7 @@ export function enterTrapPlacementMode(isEligible, onPick) {
     squareEls[sq].onclick = () => onPick(sq);
     squareEls[sq].tabIndex = 0;
     squareEls[sq].setAttribute('role', 'button');
-    squareEls[sq].setAttribute('aria-label', `Square ${sq}`);
+    squareEls[sq].setAttribute('aria-label', T.game.square(sq));
     squareEls[sq].onkeydown = (e) => { if (e.key === 'Enter') onPick(sq); };
   }
 }
@@ -392,7 +393,7 @@ const ANIMATE = {
     node.className = 'card-pop';
     node.style.left = `${x}%`;
     node.style.top = `${y}%`;
-    node.innerHTML = CARD_META[entry.cardType].icon;
+    node.innerHTML = cardMeta(entry.cardType).icon;
     tokensLayerEl.appendChild(node);
     setTimeout(() => node.remove(), 1000);
     await sleep(500);
